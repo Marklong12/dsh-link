@@ -207,7 +207,7 @@ test('解绑后不再重连，地址记录一并清除', async (t) => {
   t.after(() => { a.stop(); b.stop(); });
   assert.ok(b.addresses[a.identity.fp]);
 
-  b._unpair({ peer: a.identity.fp });
+  await b._unpair({ peer: a.identity.fp });
   assert.equal(b.addresses[a.identity.fp], undefined);
   assert.equal(b.listPeers().peers.length, 0);
   await sleep(200);

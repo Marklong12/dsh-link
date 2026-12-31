@@ -1,5 +1,24 @@
 # 变更记录
 
+## 0.5.1（Android 真机验证与修复）
+
+### 真机验证
+
+- 在 Android 11（redroid，AOSP userdebug，x86_64）上以普通 `shell` 用户（uid 2000）运行 daemon，跑通 M0 探测、13 项双端 e2e、5 项拒绝路径与 CLI 全流程，记录见 `docs/真机验证记录.md`。
+
+### 修复
+
+- **su 多形态探测**：AOSP toybox `su` 不接受 `su -c`，新增 `probeSu()` 依次尝试 `su -c`、`su --mount-master -c`、`su 0 /system/bin/sh -c`，命中形态写入 `suMode`；`probe.mjs` 的 `su` / `files` 两项同步修改。
+- **Android linux 档判定**：`/bin/sh` 在 Android 上指向 `/system/bin`，之前被当成 proot bash 兜底，导致 linux 档虚报可用；现在只认 bash（`/bin/bash`、`/usr/bin/bash`、`$PREFIX/bin/bash`）。
+- **握手能力上报**：hello/welcome 增加 `caps.tiers` 与协议版本，`peer_list` 直接展示对端三档可用性。
+- **解绑双向撤销**：新增 `unpair.revoke` 反向调用，解绑时先让对端删除信任并断开；CLI `unpair` 支持 `host:port`、等待结果并汇报 `peer_revoked`。
+- **关闭会话时响应发送失败**：新增 `Session._safeSend()`，撤销方用 `setImmediate` 延后关闭，避免调用方看到 `E_DISCONNECTED`。
+
+### 新增
+
+- `scripts/e2e.mjs`：host / client 双端 e2e，覆盖配对、三档 shell、流式输出、画像、推拉文件、后台任务、截断落盘、反向调用；`--deny` 与 `--only-denied` 测拒绝路径与无副作用。
+- `README`、`package.json` 脚本（`e2e:host` / `e2e:client`）与真机验证文档。
+
 ## 0.5.0（M3–M6 全部落地）
 
 ### 新增

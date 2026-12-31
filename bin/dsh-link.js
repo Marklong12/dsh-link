@@ -342,11 +342,34 @@ async function runPush() {
 }
 
 async function runUnpair() {
-  const peer = argv[1];
-  if (!peer) throw new Error('用法: dsh-link unpair <fp|name>');
-  const daemon = new Daemon({ dir: opt('--dir', undefined), device: { name: 'unpair' }, log: () => {} });
-  const r = daemon._unpair({ peer });
-  console.log(JSON.stringify(r, null, 2));
+  const who = argv[1];
+  if (!who) throw new Error('用法: dsh-link unpair <fp|name|host:port>');
+  const dir = opt('--dir', undefined);
+  const daemon = new Daemon({ dir, device: { name: 'unpair' }, log: () => {} });
+
+  // 允许用 host:port 指定：按地址簿反查指纹
+  let target = who;
+  if (/^[^:]+:\d+$/.test(who)) {
+    const hit = Object.entries(daemon.addresses).find(([, a]) => `${a.host}:${a.port}` === who);
+    if (!hit) throw new Error(`地址簿里没有 ${who}`);
+    target = hit[0];
+  }
+  const fp = target;
+  let peerRevoked = false;
+  // 先尝试连上对端发撤销，让对方也删掉信任；连不上就只清本机
+  const addr = daemon.addresses[fp];
+  if (addr) {
+    try {
+      const session = await daemon._open({ host: addr.host, port: addr.port, expectedFp: fp });
+      const r = await session.request('unpair.revoke', {}, { timeoutMs: 3000 });
+      peerRevoked = !!r?.revoked;
+      session.close('unpaired-local');
+    } catch (e) {
+      console.error(`[warn] 无法通知对端撤销：${e.code || e.message}`);
+    }
+  }
+  const r = await daemon._unpair({ peer: fp });
+  console.log(JSON.stringify({ ...r, peer_revoked: peerRevoked || r.peer_revoked }, null, 2));
   daemon.stop();
 }
 

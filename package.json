@@ -1,6 +1,6 @@
 {
   "name": "dsh-link",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "DSH 内网双端调试插件：配对即直连，手机 root 自调与双向远程执行",
   "type": "module",
   "bin": {
@@ -10,7 +10,9 @@
     "test": "node --test test/*.test.mjs",
     "test:stress": "node --test test/stress.test.mjs",
     "probe": "node scripts/probe.mjs",
-    "probe:json": "node scripts/probe.mjs --json"
+    "probe:json": "node scripts/probe.mjs --json",
+    "e2e:host": "node scripts/e2e.mjs host --port 48200 --name phone",
+    "e2e:client": "node scripts/e2e.mjs client --host 127.0.0.1 --port 48200 --only-denied"
   },
   "engines": {
     "node": ">=20"

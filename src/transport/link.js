@@ -133,10 +133,17 @@ class Session extends EventEmitter {
     try {
       if (!this.onRequest) throw new LinkError('E_INTERNAL', `no handler for ${method}`);
       const result = await this.onRequest(method, params ?? {}, { chunk, id, session: this });
-      this.send({ t: 'res', id, ok: true, result });
+      this._safeSend({ t: 'res', id, ok: true, result });
     } catch (e) {
-      this.send({ t: 'res', id, ok: false, error: errorPayload(e) });
+      this._safeSend({ t: 'res', id, ok: false, error: errorPayload(e) });
     }
+  }
+
+  /** 处理函数里可能主动关闭会话（例如对端解绑），此时回包已经发不出去，不视为错误 */
+  _safeSend(obj) {
+    try {
+      this.send(obj);
+    } catch {}
   }
 
   request(method, params = {}, opts = {}) {

@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { detectPlatform, runProcess, probeCapabilities, tierCommand } from '../src/exec/tiers.js';
+import { detectPlatform, runProcess, probeCapabilities, tierCommand, probeSu, suArgs } from '../src/exec/tiers.js';
 
 const argv = process.argv.slice(2);
 const flag = (name, def) => {
@@ -79,6 +79,8 @@ async function item1_runtime() {
     { node, npm, bgAlive: bgOk });
 }
 
+let suHit = null;
+
 async function item2_su() {
   if (!isAndroid) {
     add('su', '手机 su 通道', 'skip', '非 Android/proot 环境，跳过');
@@ -88,24 +90,13 @@ async function item2_su() {
     add('su', '手机 su 通道', 'info', '已按 --no-su 跳过；正式探测需在手机上允许 Magisk 授权');
     return;
   }
-  const candidates = ['su', '/system/bin/su', '/system/xbin/su', '/sbin/su'].filter((p) => p === 'su' || fs.existsSync(p));
-  const tried = [];
-  let hit = null;
-  for (const bin of candidates) {
-    for (const args of [['-c', 'id'], ['--mount-master', '-c', 'id']]) {
-      const r = await runProcess(bin, args, { timeoutMs: TIMEOUT });
-      const ok = r.exit === 0 && /uid=0/.test(r.stdout || '');
-      tried.push({ bin, args: args.join(' '), ok, stdout: (r.stdout || '').trim().slice(0, 80), stderr: (r.stderr || '').trim().slice(0, 80) });
-      if (ok) {
-        hit = { bin, args };
-        break;
-      }
-    }
-    if (hit) break;
-  }
-  add('su', '手机 su 通道', hit ? 'pass' : 'fail',
-    hit ? `可用：${hit.bin} ${hit.args.join(' ')}` : '所有 su 候选均未返回 uid=0；按方案走 adb 代理兜底',
-    { tried });
+  // 多种 su 形态：Magisk 用 -c，AOSP toybox su 只接受 `su WHO COMMAND...`
+  const res = await probeSu({ timeoutMs: TIMEOUT });
+  suHit = res.bin ? { bin: res.bin, mode: res.mode } : null;
+  add('su', '手机 su 通道', suHit ? 'pass' : 'fail',
+    suHit ? `可用：${suHit.bin}，形态 ${suHit.mode}（${suArgs(suHit.mode, '<cmd>').join(' ')}）`
+          : '所有 su 候选与形态均未返回 uid=0；按方案走 adb 代理兜底',
+    { tried: res.tried, hit: suHit });
 }
 
 async function item3_files() {
@@ -113,7 +104,12 @@ async function item3_files() {
     add('files', '两套根目录可见性', 'skip', '非 Android，跳过');
     return;
   }
-  const r = await runProcess('su', ['-c', 'ls /data/data >/dev/null 2>&1 && echo data_ok; ls /data/adb >/dev/null 2>&1 && echo adb_ok; echo mount=$(wc -l < /proc/self/mountinfo)'], { timeoutMs: TIMEOUT });
+  if (!suHit) {
+    add('files', '两套根目录可见性', 'skip', 'su 不可用，无法验证 root 视角下的 /data');
+    return;
+  }
+  const probe = 'ls /data/data >/dev/null 2>&1 && echo data_ok; ls /data/adb >/dev/null 2>&1 && echo adb_ok; echo mount=$(wc -l < /proc/self/mountinfo)';
+  const r = await runProcess(suHit.bin, suArgs(suHit.mode, probe), { timeoutMs: TIMEOUT });
   const out = r.stdout || '';
   const dataOk = /data_ok/.test(out);
   const adbOk = /adb_ok/.test(out);

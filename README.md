@@ -4,14 +4,15 @@ DSH 内网双端调试插件：**配对即直连**。电脑与手机（已 root�
 
 - 设计文档：[docs/设计方案-v0.4.md](docs/设计方案-v0.4.md)
 - 安装与兼容矩阵：[docs/安装与兼容矩阵.md](docs/安装与兼容矩阵.md)
+- Android 真机验证记录：[docs/真机验证记录.md](docs/真机验证记录.md)
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)
 
 ## 当前状态
 
 | 阶段 | 状态 | 说明 |
 |---|---|---|
-| M0 环境验证 | 脚本就绪，手机侧待实跑 | `scripts/probe.mjs` 十项探测；桌面端已在沙箱跑通 |
-| G0 方案冻结 | 待手机 M0 结论 | 若 proot 内 `su` 不通，转电脑端 `adb` 代理，接口不变 |
+| M0 环境验证 | 桌面与 Android 实测通过，待 DSH Go 内复跑 | `scripts/probe.mjs` 十项探测；Android 11（redroid，uid 2000）实测 `su` 形态为 `su 0 /system/bin/sh -c` |
+| G0 方案冻结 | 待 DSH Go 结论 | proot 内能否提权需真机确认；不通就转电脑端 `adb` 代理，接口不变 |
 | M1 配对与双工连接 | 完成 | 6 位码 / 一次性 token、二维码 fp 带外校验、TOFU、证书与公钥 pin、X25519+HKDF+AES-256-GCM、WSS、双向多路复用、心跳、断线回调、自动重连（退避+地址簿） |
 | M2 执行层与护栏 | 完成 | 手机三档与桌面三平台映射、root 30 分钟固定窗口、灾难命令逐次确认、15 个错误码、最简调用日志 |
 | M3 文件、画像与传输 | 完成 | `fs` 五种只读操作、`info` 分节（32KB/节、256KB 总上限）、`transfer` pull/push 分块+sha256+断点续传、落盘配额与 TTL、WSL `host_cwd` |
@@ -19,7 +20,7 @@ DSH 内网双端调试插件：**配对即直连**。电脑与手机（已 root�
 | M5 护栏与压力测试 | 完成 | 灾难命令与复合命令用例、8 并发、100 次重连风暴、3MB 日志洪泛、输出上限、2s 长任务 |
 | M6 打包与文档 | 完成 | 本文档、安装与兼容矩阵、npm 包清单、9 个 DSH 工具适配层（`src/plugin.js`） |
 
-**68 条 `node:test` 用例全部通过**（`npm test`），含 5 条压力用例（`npm run test:stress`）。
+**68 条 `node:test` 用例全部通过**（`npm test`），含 5 条压力用例（`npm run test:stress`）；另在 Android 11 真机（redroid）跑通 13 项双端 e2e、5 项拒绝路径与 CLI 全流程，记录见 [docs/真机验证记录.md](docs/真机验证记录.md)。
 
 ## 安装与三步上手
 
@@ -101,6 +102,7 @@ dsh-link discover [--timeout 1500]                 局域网 UDP 组播发现对
 ```
 bin/dsh-link.js        CLI 入口
 scripts/probe.mjs      M0 十项探测
+scripts/e2e.mjs        双端 e2e（host / client，含 --deny 拒绝路径）
 src/errors.js          15 个错误码
 src/protocol.js        协议版本、限制常量、帧
 src/guard.js           灾难命令匹配
@@ -118,7 +120,7 @@ src/transport/tls.js   自签证书与指纹
 src/daemon.js          daemon 与工具分发
 src/plugin.js          DSH 工具适配层（9 个工具）
 test/*.test.mjs        node:test 用例（68 条）
-docs/                  设计方案与安装 / 兼容矩阵
+docs/                  设计方案、安装与兼容矩阵、Android 真机验证记录
 ```
 
 ## 测试
@@ -126,11 +128,16 @@ docs/                  设计方案与安装 / 兼容矩阵
 ```bash
 npm test              # 全部 68 条
 npm run test:stress   # 5 条压力用例
+
+# 双端 e2e：手机当被调方（可用 --deny 测拒绝路径）
+node scripts/e2e.mjs host --port 47820 --name phone --dir /tmp/e2e-host
+# 电脑当调用方（扫码载荷里的 fp 可带外校验）
+node scripts/e2e.mjs client --host 127.0.0.1 --port 47820 --code <6位码> --fp <指纹> --dir /tmp/e2e-client
 ```
 
 ## 已知边界（尚未完成项）
 
-- **手机侧实测未做**：doc 里的 M0 十项探测要在 DSH Go 内置 Linux 里跑一遍，确认 `su` 路径、后台保活与锁屏检测；`scripts/probe.mjs --json > /sdcard/dshlink-probe.json` 后贴回即可。
+- **Android 真机已测，DSH Go 内待复跑**：Android 11（redroid，uid 2000）上 `probe`、13 项 e2e、拒绝路径、CLI 配对/免码重连/解绑撤销全通，详见 `docs/真机验证记录.md`。仍待 DSH Go 确认：宿主插件入口、proot 内能否调 Magisk `su`、锁屏与后台保活、以及 Magisk `su -c` 形态（真机目前验证的是 AOSP toybox `su 0 /system/bin/sh -c`）。
 - **DSH 宿主的插件注册入口尚未落到具体 API**：`src/plugin.js` 只提供工具定义与 handler，等确认 DSH 插件形态后在外层接上。
 - **锁屏确认 UI**：daemon 侧已按“锁屏 / 无前台即拒绝”设计接口（`approval.grant(..., {locked, front})`），手机端接入时由宿主提供锁屏状态与弹窗。
 - **adb 代理 root**：仅在 M0 判定 proot 内 `su` 不通时启用，当前按 `su` 路径实现。

@@ -113,7 +113,25 @@ test('daemon：unpair 后对端被移除', async (t) => {
   t.after(() => { a.stop(); b.stop(); });
   const before = a.listPeers().peers.length;
   assert.equal(before, 1);
-  a._unpair({ peer: b.identity.fp });
+  await a._unpair({ peer: b.identity.fp });
   assert.equal(a.listPeers().peers.length, 0);
   assert.equal(Object.keys(a.trust.entries).filter((k) => !k.startsWith('cert:')).length, 0);
+});
+
+test('daemon：解绑会通知对端一起撤销，之后无法免码重连', async (t) => {
+  const { a, b } = await pairPair();
+  t.after(() => { a.stop(); b.stop(); });
+  const fpA = a.identity.fp;
+  const fpB = b.identity.fp;
+  const r = await a._unpair({ peer: fpB });
+  assert.equal(r.peer_revoked, true);
+  assert.equal(Object.keys(a.trust.entries).filter((k) => !k.startsWith('cert:')).length, 0);
+  // 对端也删掉了信任
+  await new Promise((res) => setTimeout(res, 50));
+  assert.equal(Object.keys(b.trust.entries).filter((k) => !k.startsWith('cert:')).length, 0);
+  // 再连必须重新配对
+  await assert.rejects(
+    b._open({ host: '127.0.0.1', port: a.port, expectedFp: fpA }),
+    (e) => e.code === 'E_APPROVAL_DENIED' || e.code === 'E_PAIR_EXPIRED'
+  );
 });

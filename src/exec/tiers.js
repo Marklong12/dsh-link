@@ -5,6 +5,7 @@
  *      Windows 走 wsl.exe 与 powershell，root 档不可用。
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { LinkError } from '../errors.js';
 import { LIMITS } from '../protocol.js';
@@ -176,14 +177,13 @@ export function tierCommand(platform, tier, cmd) {
 
   if (platform.kind === 'android' || platform.kind === 'android-proot') {
     if (tier === 'linux') {
-      const bash = platform.bash || '/bin/bash';
-      return { file: bash, args: ['-c', cmd], root_kind: 'proot' };
+      if (!platform.bash) return { unavailable: '未找到 bash，linux 档不可用' };
+      return { file: platform.bash, args: ['-c', cmd], root_kind: 'proot' };
     }
     if (tier === 'shell') return { file: '/system/bin/sh', args: ['-c', cmd], root_kind: 'android' };
     if (tier === 'root') {
       if (!platform.su) return { unavailable: 'su 不可用' };
-      const args = platform.suMountMaster ? ['--mount-master', '-c', cmd] : ['-c', cmd];
-      return { file: platform.su, args, root_kind: 'android' };
+      return { file: platform.su, args: suArgs(platform.suMode, cmd), root_kind: 'android' };
     }
     return { unavailable: `未知档位 ${tier}` };
   }
@@ -200,6 +200,39 @@ export function tierCommand(platform, tier, cmd) {
   return { unavailable: `未知档位 ${tier}` };
 }
 
+/** su 的几种调用形态：Magisk/KernelSU 支持 -c，AOSP toybox su 只接受 `su WHO COMMAND...` */
+export const SU_MODES = [
+  { mode: 'flag', label: 'su -c', args: (cmd) => ['-c', cmd] },
+  { mode: 'mount-master', label: 'su --mount-master -c', args: (cmd) => ['--mount-master', '-c', cmd] },
+  { mode: 'who', label: 'su 0 /system/bin/sh -c', args: (cmd) => ['0', '/system/bin/sh', '-c', cmd] }
+];
+
+export function suArgs(mode, cmd) {
+  const m = SU_MODES.find((x) => x.mode === mode) || SU_MODES[0];
+  return m.args(cmd);
+}
+
+/** 依次尝试 su 候选与调用形态，返回第一组能拿到 uid=0 的组合 */
+export async function probeSu({ candidates, timeoutMs = 8000 } = {}) {
+  const bins = candidates || ['su', '/system/bin/su', '/system/xbin/su', '/sbin/su'];
+  const tried = [];
+  for (const bin of bins) {
+    const usable = bin === 'su' ? true : exists(bin);
+    if (!usable) continue;
+    for (const m of SU_MODES) {
+      const r = await runProcess(bin, m.args('id'), { timeoutMs });
+      const hit = ok(r) && /uid=0/.test(r.stdout || '');
+      tried.push({
+        bin, mode: m.mode, ok: hit,
+        stderr: (r.stderr || '').trim().slice(0, 120),
+        stdout: (r.stdout || '').trim().slice(0, 80)
+      });
+      if (hit) return { bin, mode: m.mode, tried };
+    }
+  }
+  return { bin: null, mode: null, tried };
+}
+
 /**
  * 能力探测并生成能力表。probeRoot 可关掉（避免在探测阶段就触发 su/sudo 弹窗）。
  */
@@ -208,42 +241,37 @@ export async function probeCapabilities({ platform = detectPlatform(), timeoutMs
   const caps = { platform: p.kind, root_kind: p.root_kind, tiers: {}, notes: [] };
 
   if (p.kind === 'android-proot' || p.kind === 'android') {
-    const bash = ['/bin/bash', '/usr/bin/bash', '/bin/sh'].find(exists);
+    // linux 档只认 bash（proot 里的 /bin/bash 或 Termux 的 $PREFIX/bin/bash）；
+    // 不能用 /bin/sh 兜底——Android 的 /bin 指向 /system/bin，那是 shell 档的地盘，会让两档串味
+    const bash = [
+      '/bin/bash',
+      '/usr/bin/bash',
+      process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'bash') : null
+    ].filter(Boolean).find(exists);
     p.bash = bash || null;
-    if (!bash) caps.notes.push('未找到 bash，linux 档不可用');
+    if (!bash) caps.notes.push('未找到 bash（proot 未就绪？），linux 档不可用，只有 shell 与 root 档');
 
-    const suCandidates = ['/system/bin/su', '/system/xbin/su', '/sbin/su'].filter(exists);
-    let su = null;
-    let mountMaster = false;
-    let suOk = false;
-    for (const s of suCandidates) {
-      const r = await runProcess(s, ['-c', 'id'], { timeoutMs });
-      if (ok(r) && /uid=0/.test(r.stdout)) {
-        su = s;
-        suOk = true;
-        break;
-      }
-      const r2 = await runProcess(s, ['--mount-master', '-c', 'id'], { timeoutMs });
-      if (ok(r2) && /uid=0/.test(r2.stdout)) {
-        su = s;
-        mountMaster = true;
-        suOk = true;
-        break;
-      }
+    const suCandidates = ['su', '/system/bin/su', '/system/xbin/su', '/sbin/su'].filter((b) => b === 'su' || exists(b));
+    // 只探测磁盘上存在的候选，避免 PATH 里的 su 反复触发弹窗
+    const diskSu = ['/system/bin/su', '/system/xbin/su', '/sbin/su'].filter(exists);
+    const res = await probeSu({ candidates: diskSu.length ? diskSu : suCandidates, timeoutMs });
+    if (res.bin) {
+      p.su = res.bin;
+      p.suMode = res.mode;
+      caps.notes.push(`su 通道：${res.bin}（${res.mode}）`);
+    } else {
+      p.su = null;
+      p.suMode = null;
+      if (res.tried.length) caps.notes.push(`su 候选均失败：${res.tried.map((t) => `${t.bin} ${t.mode}`).join(', ')}`);
     }
-    if (!suOk && !suCandidates.length) {
-      const r = await runProcess('su', ['-c', 'id'], { timeoutMs });
-      if (ok(r) && /uid=0/.test(r.stdout)) {
-        su = 'su';
-        suOk = true;
-      }
-    }
-    p.su = su;
-    p.suMountMaster = mountMaster;
 
     caps.tiers.linux = { available: !!bash, via: bash, note: 'proot 根' };
     caps.tiers.shell = { available: exists('/system/bin/sh'), via: '/system/bin/sh', note: 'uid 2000，等价 adb shell' };
-    caps.tiers.root = { available: suOk, via: su, note: suOk ? (mountMaster ? 'su --mount-master' : 'su -c') : 'su -c id 未返回 uid=0' };
+    caps.tiers.root = {
+      available: !!p.su,
+      via: p.su ? `${p.su} (${p.suMode})` : null,
+      note: p.su ? `su 形态：${p.suMode}` : 'su 候选均未返回 uid=0，按方案走 adb 代理兜底'
+    };
   } else if (p.kind === 'win32') {
     const wsl = await runProcess('wsl.exe', ['-e', 'true'], { timeoutMs }).then((r) => !r.spawnError);
     p.wsl = wsl && wsl.exit !== undefined ? wsl.exit === 0 : wsl;

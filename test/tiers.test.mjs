@@ -70,3 +70,12 @@ test('Windows：root 档不可用时的错误码优先级', () => {
   assert.ok(root.unavailable);
   // 本机能力判定在来源判定之前，见方案三（二）
 });
+
+test('su 形态映射：who 走 `su 0 /system/bin/sh -c`，flag 走 `su -c`', () => {
+  const android = { kind: 'android', root_kind: 'android', su: '/system/xbin/su', suMode: 'who' };
+  assert.deepEqual(tierCommand(android, 'root', 'id -u').args, ['0', '/system/bin/sh', '-c', 'id -u']);
+  const magisk = { ...android, suMode: 'flag' };
+  assert.deepEqual(tierCommand(magisk, 'root', 'id -u').args, ['-c', 'id -u']);
+  const mm = { ...android, suMode: 'mount-master' };
+  assert.deepEqual(tierCommand(mm, 'root', 'id -u').args, ['--mount-master', '-c', 'id -u']);
+});

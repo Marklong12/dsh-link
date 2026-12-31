@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { LinkError, errorPayload } from './errors.js';
-import { LIMITS } from './protocol.js';
+import { LIMITS, PROTO } from './protocol.js';
 import { ApprovalGate } from './approval.js';
 import { SpillStore } from './spill.js';
 import { RequestJournal } from './journal.js';
@@ -137,9 +137,24 @@ export class Daemon {
     return this.caps;
   }
 
+  /** 握手时上报给对端的设备信息：名称、平台、档位可用性 */
+  _deviceInfo() {
+    const tiers = {};
+    for (const [k, v] of Object.entries(this.caps?.tiers || {})) {
+      tiers[k] = { available: !!v.available, via: v.via || null };
+    }
+    return {
+      ...this.device,
+      platform: this.platform.kind,
+      root_kind: this.platform.root_kind,
+      caps: { tiers, protocol: PROTO }
+    };
+  }
+
   /** 启动服务端，返回实际端口与二维码载荷所需信息 */
   async start({ host = '0.0.0.0', port = 0, discovery = false } = {}) {
     this.stopped = false;
+    await this.capabilities();
     const tls = await ensureCert(path.join(this.dir, 'tls'));
     this.certFp = tls.fp;
     this.server = await startServer({
@@ -148,7 +163,7 @@ export class Daemon {
       tls,
       host,
       port,
-      device: { ...this.device, platform: this.platform.kind },
+      device: this._deviceInfo(),
       authorize: (hello, ctx) => this._authorize(hello, ctx),
       onRequest: (method, params, ctx) => this._handleRequest(method, params, ctx),
       log: this.log
@@ -215,13 +230,14 @@ export class Daemon {
 
   async _open({ host, port, expectedFp = null, code = null, token = null }) {
     const pair = token ? { mode: 'token', token } : code ? { mode: 'code', code } : null;
+    await this.capabilities();
     const session = await connect({
       url: `wss://${host}:${port}`,
       identity: this.identity,
       trust: this.trust,
       expectedFp,
       pair,
-      device: { ...this.device, platform: this.platform.kind },
+      device: this._deviceInfo(),
       onRequest: (method, params, ctx) => this._handleRequest(method, params, ctx)
     });
     const fp = session.peer.fp;
@@ -298,6 +314,8 @@ export class Daemon {
         fp: p.fp,
         name: p.device?.name || 'unknown',
         platform: p.device?.platform || 'unknown',
+        root_kind: p.device?.root_kind || null,
+        tiers: p.device?.caps?.tiers || null,
         online: !!p.session && !p.session.closed,
         address: this.addresses[p.fp] ? `${this.addresses[p.fp].host}:${this.addresses[p.fp].port}` : null
       })),
@@ -368,6 +386,8 @@ export class Daemon {
         return this._transferFinish(params);
       case 'unpair':
         return this._unpair(params);
+      case 'unpair.revoke':
+        return this._revokeFromPeer(ctx);
       default:
         throw new LinkError('E_INTERNAL', `unknown method ${method}`);
     }
@@ -804,16 +824,43 @@ export class Daemon {
     return { path: up.dest, bytes: st.size, sha256, verified: true };
   }
 
-  _unpair(params) {
+  /** 对端解绑时发来的撤销：删除本机对该设备的信任并断开，保证双方都失效 */
+  _revokeFromPeer(ctx) {
+    const fp = this._peerByCtx(ctx);
+    if (fp) {
+      this.trust.remove(fp);
+      const p = this.peers.get(fp);
+      this.peers.delete(fp);
+      delete this.addresses[fp];
+      this._saveAddresses();
+      this._resetReconnect(fp);
+      this.approval.revokeAll();
+      this.saveTrust();
+      // 先让本帧响应发出去，再断开，避免调用方只看到连接中断
+      setImmediate(() => p?.session?.close('revoked'));
+      return { revoked: fp };
+    }
+    return { revoked: null };
+  }
+
+  async _unpair(params) {
     const target = params.peer;
     const hit = Object.entries(this.trust.entries).find(([k, v]) => k === target || v.pub === target || v.fp === target);
     let removed = null;
+    let peerRevoked = false;
     if (hit) {
       const [name] = hit;
       removed = name;
       const fp = hit[1].fp || name;
-      this.trust.remove(name);
       const p = this.peers.get(fp) || this.peers.get(name);
+      // 先通知对端一起撤销，再断开；对端不可达时仍在本机完成解绑
+      if (p?.session && !p.session.closed) {
+        try {
+          const r = await p.session.request('unpair.revoke', {}, { timeoutMs: 3000 });
+          peerRevoked = !!r?.revoked;
+        } catch {}
+      }
+      this.trust.remove(name);
       p?.session?.close('unpaired');
       this.peers.delete(fp);
       this.peers.delete(name);
@@ -823,7 +870,7 @@ export class Daemon {
       this.saveTrust();
     }
     this.approval.revokeAll();
-    return { unpair: removed };
+    return { unpair: removed, peer_revoked: peerRevoked };
   }
 
   stop() {

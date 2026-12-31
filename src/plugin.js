@@ -30,7 +30,7 @@ function need(args, key) {
 /**
  * @param {{daemon: import('./daemon.js').Daemon, version?: string}} opts
  */
-export function createPlugin({ daemon, version = '0.5.0' }) {
+export function createPlugin({ daemon, version = '0.5.1' }) {
   const tools = [
     {
       name: 'peer_pair_offer',
