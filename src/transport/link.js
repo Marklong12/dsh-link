@@ -132,7 +132,7 @@ class Session extends EventEmitter {
     const chunk = (stream, data) => this.send({ t: 'chunk', id, stream, data });
     try {
       if (!this.onRequest) throw new LinkError('E_INTERNAL', `no handler for ${method}`);
-      const result = await this.onRequest(method, params ?? {}, { chunk, id });
+      const result = await this.onRequest(method, params ?? {}, { chunk, id, session: this });
       this.send({ t: 'res', id, ok: true, result });
     } catch (e) {
       this.send({ t: 'res', id, ok: false, error: errorPayload(e) });

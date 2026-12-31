@@ -116,3 +116,19 @@ export class TrustStore {
     return Object.values(this.entries);
   }
 }
+
+/** 解析配对二维码载荷 dshlink://ip:port?t=token&fp=fp */
+export function parsePairPayload(payload) {
+  try {
+    const u = new URL(String(payload).trim());
+    if (u.protocol !== 'dshlink:') return null;
+    return {
+      ip: u.hostname,
+      port: Number(u.port || DEFAULT_PORT),
+      token: u.searchParams.get('t') || null,
+      fp: u.searchParams.get('fp') || null
+    };
+  } catch {
+    return null;
+  }
+}
