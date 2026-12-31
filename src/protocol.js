@@ -13,14 +13,21 @@ export const LIMITS = {
   HEARTBEAT_MS: 15_000,           // 心跳间隔
   MAX_STREAMS: 8,                 // 单连接并发 stream
   ROOT_CONCURRENCY: 1,            // root 档串行
+  ROOT_QUEUE_WAIT_MS: 60_000,     // root 串行队列最长等待
   DEFAULT_TIMEOUT_MS: 30_000,
   APPROVAL_TTL_MS: 30 * 60 * 1000, // root 授权固定窗口
   APPROVAL_WAIT_MS: 60_000,       // 确认等待上限
   PAIR_TTL_MS: 5 * 60 * 1000,     // 6 位码有效期
   RESULT_CACHE_MS: 10 * 60 * 1000,
   RESULT_CACHE_MAX: 500,
+  JOURNAL_RESULT_MAX_BYTES: 32 * 1024, // 超过此大小不落盘缓存正文，重启后按过期处理
   SPILL_QUOTA_BYTES: 200 * 1024 * 1024,
-  SPILL_TTL_MS: 24 * 60 * 60 * 1000
+  SPILL_TTL_MS: 24 * 60 * 60 * 1000,
+  TRANSFER_CHUNK_BYTES: 64 * 1024, // 传输分块大小
+  JOB_MAX_OUTPUT_BYTES: 64 * 1024 * 1024,
+  JOB_SPILL_READ_CAP: 32 * 1024 * 1024,
+  RECONNECT_BASE_MS: 500,
+  RECONNECT_MAX_MS: 30_000
 };
 
 export const METHODS = [
