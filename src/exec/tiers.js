@@ -42,7 +42,9 @@ export function runProcess(file, args, opts = {}) {
     env,
     timeoutMs = LIMITS.DEFAULT_TIMEOUT_MS,
     maxBytes = LIMITS.OUT_MAX_BYTES,
-    input
+    input,
+    keepAll = false,
+    keepCap = 32 * 1024 * 1024
   } = opts;
 
   return new Promise((resolve) => {
@@ -67,8 +69,23 @@ export function runProcess(file, args, opts = {}) {
     let truncated = false;
     let timedOut = false;
     const errBuf = [];
+    const fullOut = [];
+    const fullErr = [];
+    let fullOutLen = 0;
+    let fullErrLen = 0;
 
     const push = (target, chunk) => {
+      if (keepAll) {
+        if (target === 'out' && fullOutLen < keepCap) {
+          const piece = chunk.subarray(0, keepCap - fullOutLen);
+          fullOut.push(piece);
+          fullOutLen += piece.length;
+        } else if (target === 'err' && fullErrLen < keepCap) {
+          const piece = chunk.subarray(0, keepCap - fullErrLen);
+          fullErr.push(piece);
+          fullErrLen += piece.length;
+        }
+      }
       const len = target === 'out' ? outLen : errLen;
       if (len >= maxBytes) {
         truncated = true;
@@ -124,7 +141,12 @@ export function runProcess(file, args, opts = {}) {
         truncated,
         timedOut,
         durationMs: Date.now() - start,
-        spawnError: null
+        spawnError: null,
+        ...(keepAll ? {
+          fullStdout: Buffer.concat(fullOut).toString('utf8'),
+          fullStderr: Buffer.concat(fullErr).toString('utf8'),
+          fullTruncated: fullOutLen >= keepCap || fullErrLen >= keepCap
+        } : {})
       });
     });
 
@@ -249,10 +271,10 @@ export async function probeCapabilities({ platform = detectPlatform(), timeoutMs
 }
 
 /** 执行一次命令，返回结构化结果；不负责审批与落盘（由上层服务层调用） */
-export async function runTier({ platform, tier, cmd, cwd, timeoutMs = LIMITS.DEFAULT_TIMEOUT_MS, env, maxBytes = LIMITS.OUT_MAX_BYTES }) {
+export async function runTier({ platform, tier, cmd, cwd, timeoutMs = LIMITS.DEFAULT_TIMEOUT_MS, env, maxBytes = LIMITS.OUT_MAX_BYTES, keepAll = false }) {
   const spec = tierCommand(platform, tier, cmd);
   if (spec.unavailable) throw new LinkError('E_TIER_UNAVAILABLE', spec.unavailable);
-  const r = await runProcess(spec.file, spec.args, { cwd, timeoutMs, env, maxBytes });
+  const r = await runProcess(spec.file, spec.args, { cwd, timeoutMs, env, maxBytes, keepAll });
   if (r.spawnError) {
     if (/ENOENT/.test(r.spawnError)) throw new LinkError('E_TIER_UNAVAILABLE', `${spec.file} 不存在`);
     throw new Error(r.spawnError);
@@ -267,7 +289,8 @@ export async function runTier({ platform, tier, cmd, cwd, timeoutMs = LIMITS.DEF
     durationMs: r.durationMs,
     root_kind: spec.root_kind,
     tier,
-    cwd: cwd || null
+    cwd: cwd || null,
+    ...(r.fullStdout != null ? { fullStdout: r.fullStdout, fullStderr: r.fullStderr, fullTruncated: r.fullTruncated } : {})
   };
 }
 

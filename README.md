@@ -10,9 +10,9 @@ DSH 内网双端调试插件：**配对即直连**。电脑与手机（已 root�
 |---|---|---|
 | M0 环境验证 | 脚本就绪，待手机端实跑 | 10 项探测脚本、能力表、可复用的核心模块 |
 | G0 方案冻结 | 待 M0 结论 | 是否需要走 adb 代理 |
-| M1 配对与双工连接 | 未开始 | 扫码/手输、6 位码 TTL、X25519 + AES-GCM、WSS、stream 复用、版本协商、重连 |
-| M2 执行层与护栏 | 未开始 | 手机三档、桌面映射、root 授权窗口、灾难命令确认、9 个工具 |
-| M3–M6 | 未开始 | 文件/画像/传输、反向调用与幂等、压测、打包 |
+| M1 配对与双工连接 | 基本可用 | 6 位码 / token 配对、证书与公钥 pin、X25519 + HKDF + AES-256-GCM、WSS、双向调用、stream chunk、心跳与断线回调 |
+| M2 执行层与护栏 | 最小闭环 | 手机三档与桌面映射、root 30 分钟窗口、灾难命令确认、`exec` / `fs` / `info` / `peer.list` / `unpair` |
+| M3–M6 | 未开始 | 文件传输与断点续传、后台任务 job、幂等与去重、mDNS 与自动重连、压测、打包 |
 
 M0 已完成的部分（本仓库当前可运行）：
 
@@ -23,6 +23,10 @@ M0 已完成的部分（本仓库当前可运行）：
 - `src/protocol.js`、`src/errors.js`：协议常量、帧构造、15 个错误码
 - `src/exec/tiers.js`：平台识别、三档能力表、带超时与进程组终止的执行器
 - `scripts/probe.mjs`：M0 的 10 项探测
+- `src/transport/link.js`：WSS 服务端/客户端、握手（X25519 + ed25519 签名证明）、加密帧、req/res/chunk 多路复用、心跳
+- `src/transport/tls.js`：自签证书生成与指纹 pin
+- `src/daemon.js`：把传输、执行、护栏、落盘组装成 daemon，提供 `exec` / `fs` / `info` / `peer.list` / `unpair`
+- `bin/dsh-link.js`：CLI（serve / pair / exec / self / peers / probe / caps）
 
 ## 用法
 
@@ -35,6 +39,15 @@ node scripts/probe.mjs --bg-wait 5     # 后台存活观察秒数，默认 5
 
 # 只看本机能力表
 node bin/dsh-link.js caps
+
+# 两个终端联调（同一台机器上也可以跑通）
+node bin/dsh-link.js serve --port 47820 --name pc
+# 另一端：
+node bin/dsh-link.js exec 192.168.1.10:47820 --code 123456 --cmd "echo hi"
+node bin/dsh-link.js exec 192.168.1.10:47820 --cmd "echo 已信任免码"
+node bin/dsh-link.js exec 192.168.1.10:47820 --tier root --cmd id   # 桌面远程 root 必被拒
+node bin/dsh-link.js self --cmd "id" --tier root --yes              # 本机 self
+node bin/dsh-link.js peers                                          # 信任库
 
 # 测试
 npm test
@@ -52,7 +65,10 @@ src/spill.js           输出落盘仓库
 src/identity.js        身份 / 会话密钥 / 配对材料 / 信任库
 src/approval.js        root 授权窗口
 src/exec/tiers.js      平台映射与执行器
-test/*.test.mjs        node:test 用例（26 条）
+src/transport/link.js  WSS + 加密帧 + 多路复用
+src/transport/tls.js   自签证书与指纹
+src/daemon.js          daemon 与工具分发
+test/*.test.mjs        node:test 用例（39 条）
 docs/                  设计方案与配图
 ```
 
@@ -73,3 +89,4 @@ node scripts/probe.mjs --json > /sdcard/dshlink-probe.json
 - **两套根目录**：`linux` 档看 proot 根，`shell` / `root` 档看 Android 真实根，结果都带 `root_kind` 与真实 `cwd`
 - **护栏三条**：灾难命令逐次确认、root 档一次授权 30 分钟固定窗口、输出截断落盘
 - **自用定位**：不做分类器、白名单、脱敏、SAS、锁定限速与审计，只留一行式排错日志（待 M2 接入）
+- **无界面即拒绝**：CLI 在非交互终端下不弹确认，root 与灾难命令直接 `E_APPROVAL_DENIED`

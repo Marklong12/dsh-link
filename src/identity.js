@@ -17,7 +17,7 @@ export function createIdentity() {
 
 export function fingerprint(pubB64) {
   const h = crypto.createHash('sha256').update(Buffer.from(pubB64, 'base64')).digest('hex').slice(0, 16);
-  return h.replace(/(.{4})/g, '$1').replace(/-$/, '');
+  return h.match(/.{4}/g).join('-');
 }
 
 export function sign(privB64, msg) {
