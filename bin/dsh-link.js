@@ -82,6 +82,7 @@ function parseHostPort(s) {
 
 async function makeClientDaemon(name) {
   return new Daemon({
+    dir: opt('--dir', undefined),
     device: { name: name || `${os.hostname()}-cli` },
     askApproval: async (req) => {
       console.log(`[确认] ${req.tier} ${req.cmd}（${req.reasons.join(',')}）`);
@@ -252,6 +253,7 @@ async function runSelf() {
   const timeout = Number(opt('--timeout', 30000));
   if (!command) throw new Error('用法: dsh-link self --cmd "id" [--tier shell] [--yes]');
   const daemon = new Daemon({
+    dir: opt('--dir', undefined),
     device: { name: `${os.hostname()}-self` },
     askApproval: async () => has('--yes')
   });

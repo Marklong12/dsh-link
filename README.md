@@ -2,91 +2,135 @@
 
 DSH 内网双端调试插件：**配对即直连**。电脑与手机（已 root）各装一份，内网配对一次，之后两端共用一条加密双工连接，互为调试目标；手机既能被电脑调，也能自己调自己（`peer=self` 走 root 档）。
 
-设计文档见 [docs/设计方案-v0.4.md](docs/设计方案-v0.4.md)。
+- 设计文档：[docs/设计方案-v0.4.md](docs/设计方案-v0.4.md)
+- 安装与兼容矩阵：[docs/安装与兼容矩阵.md](docs/安装与兼容矩阵.md)
+- 变更记录：[CHANGELOG.md](CHANGELOG.md)
 
-## 当前进度
+## 当前状态
 
-| 阶段 | 状态 | 内容 |
+| 阶段 | 状态 | 说明 |
 |---|---|---|
-| M0 环境验证 | 脚本就绪，待手机端实跑 | 10 项探测脚本、能力表、可复用的核心模块 |
-| G0 方案冻结 | 待 M0 结论 | 是否需要走 adb 代理 |
-| M1 配对与双工连接 | 基本可用 | 6 位码 / token 配对、证书与公钥 pin、X25519 + HKDF + AES-256-GCM、WSS、双向调用、stream chunk、心跳与断线回调 |
-| M2 执行层与护栏 | 最小闭环 | 手机三档与桌面映射、root 30 分钟窗口、灾难命令确认、`exec` / `fs` / `info` / `peer.list` / `unpair` |
-| M3–M6 | 未开始 | 文件传输与断点续传、后台任务 job、幂等与去重、mDNS 与自动重连、压测、打包 |
+| M0 环境验证 | 脚本就绪，手机侧待实跑 | `scripts/probe.mjs` 十项探测；桌面端已在沙箱跑通 |
+| G0 方案冻结 | 待手机 M0 结论 | 若 proot 内 `su` 不通，转电脑端 `adb` 代理，接口不变 |
+| M1 配对与双工连接 | 完成 | 6 位码 / 一次性 token、二维码 fp 带外校验、TOFU、证书与公钥 pin、X25519+HKDF+AES-256-GCM、WSS、双向多路复用、心跳、断线回调、自动重连（退避+地址簿） |
+| M2 执行层与护栏 | 完成 | 手机三档与桌面三平台映射、root 30 分钟固定窗口、灾难命令逐次确认、15 个错误码、最简调用日志 |
+| M3 文件、画像与传输 | 完成 | `fs` 五种只读操作、`info` 分节（32KB/节、256KB 总上限）、`transfer` pull/push 分块+sha256+断点续传、落盘配额与 TTL、WSL `host_cwd` |
+| M4 反向调用、幂等与保活 | 完成（手机端保活待实测） | 反向调用、请求日志（done/expired/unknown）、幂等重投、后台任务 job（持久化/重启追踪/kill/输出上限）、解绑清地址与授权 |
+| M5 护栏与压力测试 | 完成 | 灾难命令与复合命令用例、8 并发、100 次重连风暴、3MB 日志洪泛、输出上限、2s 长任务 |
+| M6 打包与文档 | 完成 | 本文档、安装与兼容矩阵、npm 包清单、9 个 DSH 工具适配层（`src/plugin.js`） |
 
-M0 已完成的部分（本仓库当前可运行）：
+**68 条 `node:test` 用例全部通过**（`npm test`），含 5 条压力用例（`npm run test:stress`）。
 
-- `src/guard.js`：灾难命令匹配，含复合命令拆分与 `sh -c` / `su -c` 内层递归
-- `src/spill.js`：输出落盘，256 KB 截断后原文可拉取，200 MB 配额、24 h TTL、LRU
-- `src/identity.js`：ed25519 身份与指纹、X25519 ECDH + HKDF 会话密钥、AES-256-GCM 封装、6 位码 / 二维码载荷、TOFU 信任库
-- `src/approval.js`：root 档 30 分钟固定窗口（不随使用续期，锁屏不可确认，`self` 无旁路）
-- `src/protocol.js`、`src/errors.js`：协议常量、帧构造、15 个错误码
-- `src/exec/tiers.js`：平台识别、三档能力表、带超时与进程组终止的执行器
-- `scripts/probe.mjs`：M0 的 10 项探测
-- `src/transport/link.js`：WSS 服务端/客户端、握手（X25519 + ed25519 签名证明）、加密帧、req/res/chunk 多路复用、心跳
-- `src/transport/tls.js`：自签证书生成与指纹 pin
-- `src/daemon.js`：把传输、执行、护栏、落盘组装成 daemon，提供 `exec` / `fs` / `info` / `peer.list` / `unpair`
-- `bin/dsh-link.js`：CLI（serve / pair / exec / self / peers / probe / caps）
-
-## 用法
+## 安装与三步上手
 
 ```bash
-# 在手机内置 Linux 与电脑端各跑一次，产出能力矩阵
-node scripts/probe.mjs
-node scripts/probe.mjs --json          # 机器可读
-node scripts/probe.mjs --no-su         # 先跳过 su 探测（避免弹 Magisk 授权）
-node scripts/probe.mjs --bg-wait 5     # 后台存活观察秒数，默认 5
+# 1) 两端各装一份（或直接在仓库目录运行）
+npm install -g dsh-link            # 发布前可 npm link / 直接 node bin/dsh-link.js
 
-# 只看本机能力表
-node bin/dsh-link.js caps
+# 2) 电脑端启动 daemon（第一行输出里能看到配对码与二维码载荷）
+dsh-link serve --name pc
 
-# 两个终端联调（同一台机器上也可以跑通）
-node bin/dsh-link.js serve --port 47820 --name pc
-# 另一端：
-node bin/dsh-link.js exec 192.168.1.10:47820 --code 123456 --cmd "echo hi"
-node bin/dsh-link.js exec 192.168.1.10:47820 --cmd "echo 已信任免码"
-node bin/dsh-link.js exec 192.168.1.10:47820 --tier root --cmd id   # 桌面远程 root 必被拒
-node bin/dsh-link.js self --cmd "id" --tier root --yes              # 本机 self
-node bin/dsh-link.js peers                                          # 信任库
-
-# 测试
-npm test
+# 3) 手机端（DSH Go 内置 Linux）配对
+dsh-link pair <电脑IP>:47820 --code 123456
+# 或扫码当载荷当参数传：dsh-link pair --payload "dshlink://..."
 ```
+
+配对后免码重连；二维码载荷为 `dshlink://<ip>:<port>?t=<一次性token>&fp=<身份指纹>`，扫码路径按 `fp` 做带外校验，手输路径走 TOFU，两条路径最终都 pin 长期公钥与证书指纹。
+
+## CLI
+
+```bash
+dsh-link probe [--json] [--no-su] [--bg-wait 5]    M0 十项探测
+dsh-link caps                                      本机能力表（JSON）
+dsh-link serve [--port 47820] [--name pc] [--discovery]
+dsh-link pair <host:port> --code 123456 | --payload "dshlink://..."
+dsh-link exec <host:port> --cmd "id" [--tier shell|linux|root] [--bg] [--timeout ms]
+dsh-link self --cmd "id" [--tier shell|linux|root] [--yes]
+dsh-link job <host:port> <job_id> [--action status|output|kill]
+dsh-link fs <host:port> --kind ls|stat|read|grep|find --path / [--pattern x] [--shell shell]
+dsh-link info <host:port> [--sections core,storage,packages,processes,ports,props,security|all]
+dsh-link pull <host:port> <remotePath> [--dest local] [--offset n]
+dsh-link push <host:port> <localPath> [--dest remote]
+dsh-link unpair <fp|name>
+dsh-link peers                                     信任库、地址簿、证书指纹
+dsh-link discover [--timeout 1500]                 局域网 UDP 组播发现对端
+```
+
+所有远程命令都支持 `--dir` 指定本机状态目录（默认 `~/.dsh-link`），`--code/--token/--fp` 用于首次配对。
+
+## 工具接口（DSH 插件侧）
+
+`src/plugin.js` 是宿主无关的适配层，`createPlugin({ daemon })` 返回 `tools`（9 个，含 JSON Schema 参数与 `handler`）和 `handlers` 映射；DSH 插件 API 变化时只改这一层。
+
+| 工具 | 说明 |
+|---|---|
+| `peer_pair_offer` | 生成 6 位码与 `dshlink://` 载荷（5 分钟、一次性） |
+| `peer_pair_accept` | 接受配对：`payload` 或 `host/port/code` |
+| `peer_list` | 对端与 self：在线、地址、能力、授权窗口、信任与作业数 |
+| `peer_exec` | `shell` 取 `linux`/`shell`/`root`，`bg=true` 转后台任务 |
+| `peer_job` | `action` 取 `status`/`output`/`kill`/`list` |
+| `peer_fs` | `kind` 取 `ls`/`stat`/`read`/`grep`/`find`，默认只读 |
+| `peer_info` | 按节设备画像，`sections=all` 受 256 KB 总上限约束 |
+| `peer_transfer` | `direction` 取 `pull`/`push`，分块 + sha256 + 断点续传 |
+| `peer_unpair` | 解绑：清信任、断会话、清地址、清授权窗口 |
+
+## 平台映射
+
+| 平台 | linux | shell | root |
+|---|---|---|---|
+| Android（DSH Go 内置 Linux / proot） | proot `bash -c`（root_kind=proot） | `/system/bin/sh -c`，uid 2000（root_kind=android） | `su -c`（Magisk，失败尝试 `su --mount-master -c`） |
+| Linux 桌面 | `bash -lc` | `/bin/sh -c` | `sudo -n /bin/bash -c`（需 NOPASSWD） |
+| macOS | `bash -lc` | `/bin/sh -c` | `sudo -n <bash> -c`（需 NOPASSWD） |
+| Windows | `wsl.exe -- bash -lc` | `powershell.exe`（强制 UTF-8） | 不可用，`E_TIER_UNAVAILABLE` |
+
+- 桌面 root 只接受本机 `peer=self`；远程 root 先判平台能力再判来源：Windows 返回 `E_TIER_UNAVAILABLE`，Linux/macOS 的远程请求返回 `E_REMOTE_ROOT_DENIED`。
+- WSL 与 Windows 路径对齐：结果同时带 `cwd` 与 `host_cwd`（`/mnt/c/x` ↔ `C:\x`）。
+
+## 要点速查
+
+- **双向对等**：电脑调手机、手机调电脑、手机调自己走同一套工具、同一条代码路径；`peer=self` 不过网络，但 root 档同样要过审批窗口
+- **护栏三条**：灾难命令逐次确认（复合命令拆分、`sh -c` / `su -c` 内层递归、`/data/data` 与 `/data/adb` 顶层拦截）；root 档一次授权 + 30 分钟固定窗口（不随使用续期，锁屏不可确认）；输出 256 KB 截断并原文落盘（200 MB 配额、24 h TTL、LRU）
+- **自用定位**：无分类器、白名单、脱敏、SAS、锁定限速与完整审计；只保留一行式调用日志 `~/.dsh-link/calls.log`
+- **可靠性**：派发前写 `~/.dsh-link/journal/journal.jsonl`；重启后命中缓存返回结果，过期 `E_RESULT_EXPIRED`，非幂等未知状态 `E_UNKNOWN_STATE`，幂等可用同一 rid 重投
+- **并发**：8 条并发上限（超出 `E_BUSY`），root 串行排队（等待超 60s `E_BUSY`）
+- **后台任务**：独立进程组，输出写 `~/.dsh-link/jobs/`，重启后 pid 存活继续跟踪，pid 消失且无退出记录为 `unknown`，输出超过 64 MB 自动终止
+- **传输**：64 KB 分块；pull 默认按本地目标文件大小自动续传，push 复用对端 `.dshlink-part`；两端 sha256 校验，不一致自动全量重下或报错
 
 ## 目录结构
 
 ```
-bin/dsh-link.js        CLI 入口（probe / caps）
+bin/dsh-link.js        CLI 入口
 scripts/probe.mjs      M0 十项探测
-src/errors.js          错误码表（E_APPROVAL_DENIED … E_PROTOCOL_MISMATCH）
+src/errors.js          15 个错误码
 src/protocol.js        协议版本、限制常量、帧
 src/guard.js           灾难命令匹配
-src/spill.js           输出落盘仓库
-src/identity.js        身份 / 会话密钥 / 配对材料 / 信任库
+src/spill.js           输出落盘仓库（配额 / TTL / LRU）
+src/identity.js        身份 / 会话密钥 / 配对材料 / 信任库 / 配对载荷解析
 src/approval.js        root 授权窗口
+src/concurrency.js     并发闸门（8 并发、root 串行）
+src/journal.js         请求日志与结果缓存
+src/jobs.js            后台任务管理
+src/transfer.js        分块 / sha256 / 断点续传
+src/discovery.js       局域网 UDP 组播发现（辅助）
 src/exec/tiers.js      平台映射与执行器
 src/transport/link.js  WSS + 加密帧 + 多路复用
 src/transport/tls.js   自签证书与指纹
 src/daemon.js          daemon 与工具分发
-test/*.test.mjs        node:test 用例（39 条）
-docs/                  设计方案与配图
+src/plugin.js          DSH 工具适配层（9 个工具）
+test/*.test.mjs        node:test 用例（68 条）
+docs/                  设计方案与安装 / 兼容矩阵
 ```
 
-## M0 在手机上的跑法
-
-把仓库放到 DSH Go 的内置 Linux 里（或 `git clone`），执行：
+## 测试
 
 ```bash
-node scripts/probe.mjs --json > /sdcard/dshlink-probe.json
+npm test              # 全部 68 条
+npm run test:stress   # 5 条压力用例
 ```
 
-把输出贴回即可确定三件事：proot 里能不能拿到 Magisk 的 `su`（决定 root 通道，或者转电脑端 adb 代理）、后台与锁屏下能否保活、以及插件在 DSH Go 里的加载方式。
+## 已知边界（尚未完成项）
 
-## 设计要点
-
-- **双向对等**：没有主从；电脑调手机、手机调电脑、手机调自己走同一套工具与同一条代码路径
-- **`peer=self`**：本机调用，不经网络；但 root 档同样要过审批窗口，没有免确认通道
-- **两套根目录**：`linux` 档看 proot 根，`shell` / `root` 档看 Android 真实根，结果都带 `root_kind` 与真实 `cwd`
-- **护栏三条**：灾难命令逐次确认、root 档一次授权 30 分钟固定窗口、输出截断落盘
-- **自用定位**：不做分类器、白名单、脱敏、SAS、锁定限速与审计，只留一行式排错日志（待 M2 接入）
-- **无界面即拒绝**：CLI 在非交互终端下不弹确认，root 与灾难命令直接 `E_APPROVAL_DENIED`
+- **手机侧实测未做**：doc 里的 M0 十项探测要在 DSH Go 内置 Linux 里跑一遍，确认 `su` 路径、后台保活与锁屏检测；`scripts/probe.mjs --json > /sdcard/dshlink-probe.json` 后贴回即可。
+- **DSH 宿主的插件注册入口尚未落到具体 API**：`src/plugin.js` 只提供工具定义与 handler，等确认 DSH 插件形态后在外层接上。
+- **锁屏确认 UI**：daemon 侧已按“锁屏 / 无前台即拒绝”设计接口（`approval.grant(..., {locked, front})`），手机端接入时由宿主提供锁屏状态与弹窗。
+- **adb 代理 root**：仅在 M0 判定 proot 内 `su` 不通时启用，当前按 `su` 路径实现。
