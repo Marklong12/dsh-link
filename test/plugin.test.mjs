@@ -8,11 +8,11 @@ import { createPlugin, TOOL_NAMES } from '../src/plugin.js';
 
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 
-test('插件：暴露 9 个工具，名称与方案一致', () => {
+test('插件：暴露 11 个工具，名称与方案一致', () => {
   const d = new Daemon({ dir: tmp('dsh-p-'), device: { name: 'pc' }, log: () => {} });
   const plugin = createPlugin({ daemon: d });
   assert.deepEqual(plugin.tools.map((t) => t.name), TOOL_NAMES);
-  assert.equal(plugin.tools.length, 9);
+  assert.equal(plugin.tools.length, 11);
   for (const t of plugin.tools) {
     assert.equal(typeof t.description, 'string');
     assert.equal(t.parameters.type, 'object');
@@ -95,4 +95,50 @@ test('插件：手输 host + code 配对（TOFU），参数缺失报错', async 
   assert.equal(r.paired, true);
   await assert.rejects(pb.handlers.peer_exec({ peer: 'self' }), /缺少参数: cmd/);
   await assert.rejects(pb.handlers.peer_pair_accept({ payload: 'not-a-payload' }), /无法解析配对载荷/);
+});
+
+
+test('插件：peer_link 开关 + 配对二维码图片；pair_offer 未启动时自动拉起监听', async (t) => {
+  const a = new Daemon({ dir: tmp('dsh-link-'), device: { name: 'pc' }, log: () => {} });
+  const b = new Daemon({ dir: tmp('dsh-link-'), device: { name: 'phone' }, log: () => {} });
+  t.after(() => { a.stop(); b.stop(); });
+  const pa = createPlugin({ daemon: a });
+  const pb = createPlugin({ daemon: b });
+
+  assert.equal((await pa.handlers.peer_link({ action: 'status' })).running, false);
+  const on = await pa.handlers.peer_link({ action: 'on', port: 0, discovery: false, ip: '127.0.0.1' });
+  assert.equal(on.running, true);
+  assert.ok(on.port > 0);
+  assert.match(on.code, /^\d{6}$/);
+  assert.match(on.payload, /^dshlink:\/\//);
+  assert.ok(fs.existsSync(on.qr_png));
+  assert.deepEqual(fs.readFileSync(on.qr_png).subarray(0, 4), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  assert.equal((await pa.handlers.peer_link({ action: 'status' })).running, true);
+
+  // 扫码路径：直接用载荷配对
+  const paired = await pb.handlers.peer_pair_accept({ payload: on.payload });
+  assert.equal(paired.paired, true);
+  assert.equal(paired.fp, a.identity.fp);
+
+  // 再关掉
+  assert.equal((await pa.handlers.peer_link({ action: 'off' })).running, false);
+  assert.equal((await pa.handlers.peer_link({ action: 'status' })).running, false);
+  a.stop();
+  b.stop();
+});
+
+test('插件：pair_offer 在监听关闭时自动启动并返回二维码；pair_accept 走 host + code', async (t) => {
+  const a = new Daemon({ dir: tmp('dsh-auto-'), device: { name: 'pc' }, log: () => {} });
+  const b = new Daemon({ dir: tmp('dsh-auto-'), device: { name: 'phone' }, log: () => {} });
+  t.after(() => { a.stop(); b.stop(); });
+  const pa = createPlugin({ daemon: a });
+  const pb = createPlugin({ daemon: b });
+
+  const offer = await pa.handlers.peer_pair_offer({ ip: '127.0.0.1', port: 0 });
+  assert.equal(a.running, true);
+  assert.ok(fs.existsSync(offer.qr_png));
+  const port = a.port;
+  const r = await pb.handlers.peer_pair_accept({ host: '127.0.0.1', port, code: offer.code });
+  assert.equal(r.paired, true);
+  assert.equal(r.fp, a.identity.fp);
 });

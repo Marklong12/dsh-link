@@ -1,6 +1,6 @@
 # dsh-link
 
-DSH 内网双端调试插件：**配对即直连**。电脑与手机（已 root）各装一份，内网配对一次，之后两端共用一条加密双工连接，互为调试目标；手机既能被电脑调，也能自己调自己（`peer=self` 走 root 档）。
+DSH 内网双端调试插件：**配对即直连**。电脑与手机（已 root）各装一份，内网配对一次，之后两端共用一条加密双工连接，互为调试目标；手机既能被电脑调，也能自己调自己（`peer=self` 走 root 档）。配对支持**终端 / PNG 二维码扫码**、**局域网自动发现**与 6 位码三种方式，开关有 `up/on`、`down/off` 与 DSH 工具 `peer_link`。
 
 - 设计文档：[docs/设计方案-v0.4.md](docs/设计方案-v0.4.md)
 - 安装与兼容矩阵：[docs/安装与兼容矩阵.md](docs/安装与兼容矩阵.md)
@@ -18,33 +18,44 @@ DSH 内网双端调试插件：**配对即直连**。电脑与手机（已 root�
 | M3 文件、画像与传输 | 完成 | `fs` 五种只读操作、`info` 分节（32KB/节、256KB 总上限）、`transfer` pull/push 分块+sha256+断点续传、落盘配额与 TTL、WSL `host_cwd` |
 | M4 反向调用、幂等与保活 | 完成（手机端保活待实测） | 反向调用、请求日志（done/expired/unknown）、幂等重投、后台任务 job（持久化/重启追踪/kill/输出上限）、解绑清地址与授权 |
 | M5 护栏与压力测试 | 完成 | 灾难命令与复合命令用例、8 并发、100 次重连风暴、3MB 日志洪泛、输出上限、2s 长任务 |
-| M6 打包与文档 | 完成 | 本文档、安装与兼容矩阵、npm 包清单、9 个 DSH 工具适配层（`src/plugin.js`） |
+| M6 打包与文档 | 完成 | 本文档、安装与兼容矩阵、npm 包清单、DSH 工具适配层（`src/plugin.js`） |
+| M7 体面配对与开关 | 完成 | 终端 / PNG 二维码、`pair --scan` 局域网发现、`up/on`·`down/off`·`code`·`status` 后台开关、`peer_link` / `peer_discover` 工具（共 11 个） |
 
-**68 条 `node:test` 用例全部通过**（`npm test`），含 5 条压力用例（`npm run test:stress`）；另在 Android 11 真机（redroid）跑通 13 项双端 e2e、5 项拒绝路径与 CLI 全流程，记录见 [docs/真机验证记录.md](docs/真机验证记录.md)。
+**74 条 `node:test` 用例全部通过**（`npm test`），含 5 条压力用例（`npm run test:stress`）；另在 Android 11 真机（redroid）跑通 13 项双端 e2e、5 项拒绝路径与 CLI 全流程，记录见 [docs/真机验证记录.md](docs/真机验证记录.md)。
 
 ## 安装与三步上手
 
 ```bash
 # 1) 两端各装一份（或直接在仓库目录运行）
-npm install -g dsh-link            # 发布前可 npm link / 直接 node bin/dsh-link.js
+git clone https://github.com/Marklong12/dsh-link.git && cd dsh-link
+npm install
+npm link                           # 装成全局 dsh-link；或全程用 node bin/dsh-link.js
 
-# 2) 电脑端启动 daemon（第一行输出里能看到配对码与二维码载荷）
-dsh-link serve --name pc
+# 2) 电脑端一行开（后台常驻，终端直接打印二维码 + 6 位码 + pair-qr.png）
+dsh-link up --name pc
+#    前台常驻等价写法：dsh-link serve --name pc
+#    查看/换码：dsh-link code    状态：dsh-link status    关闭：dsh-link down（别名 on / off）
 
-# 3) 手机端（DSH Go 内置 Linux）配对
-dsh-link pair <电脑IP>:47820 --code 123456
-# 或扫码当载荷当参数传：dsh-link pair --payload "dshlink://..."
+# 3) 手机端（DSH Go 内置 Linux）配对，任选一种
+dsh-link pair --scan --code 123456          # 局域网自动发现后配对（多台可 --pick，TTY 下交互选择）
+dsh-link pair <电脑IP>:47820 --code 123456  # 手输地址 + 6 位码（TOFU）
+dsh-link pair --payload "dshlink://..."     # 扫码得到的载荷（按 fp 带外校验）
 ```
 
-配对后免码重连；二维码载荷为 `dshlink://<ip>:<port>?t=<一次性token>&fp=<身份指纹>`，扫码路径按 `fp` 做带外校验，手输路径走 TOFU，两条路径最终都 pin 长期公钥与证书指纹。
+二维码载荷为 `dshlink://<ip>:<port>?t=<一次性token>&fp=<身份指纹>`；`up/serve` 默认开局域网发现（`--no-discovery` 关闭），多网卡可用 `--ip` 指定写进二维码的地址。配对后免码重连，`dsh-link peers` 可看信任库与地址。
 
 ## CLI
 
 ```bash
 dsh-link probe [--json] [--no-su] [--bg-wait 5]    M0 十项探测
 dsh-link caps                                      本机能力表（JSON）
-dsh-link serve [--port 47820] [--name pc] [--discovery]
-dsh-link pair <host:port> --code 123456 | --payload "dshlink://..."
+dsh-link up | on [--port 47820] [--name pc] [--ip x]   后台启动 daemon，打印二维码/配对码
+dsh-link down | off                                停止后台 daemon
+dsh-link code [--json] [--no-qr]                   重新显示当前配对码与二维码（过期/用后自动轮换）
+dsh-link status [--json]                           后台开关状态
+dsh-link serve [--port 47820] [--name pc] [--no-discovery]  前台启动（终端可 o=新码 p=对端 q=退出）
+dsh-link pair <host:port> --code 123456 | --payload "dshlink://..." | --scan [--pick n] [--code c]
+dsh-link discover [--timeout 1500]                 局域网发现对端（JSON）
 dsh-link exec <host:port> --cmd "id" [--tier shell|linux|root] [--bg] [--timeout ms]
 dsh-link self --cmd "id" [--tier shell|linux|root] [--yes]
 dsh-link job <host:port> <job_id> [--action status|output|kill]
@@ -52,21 +63,22 @@ dsh-link fs <host:port> --kind ls|stat|read|grep|find --path / [--pattern x] [--
 dsh-link info <host:port> [--sections core,storage,packages,processes,ports,props,security|all]
 dsh-link pull <host:port> <remotePath> [--dest local] [--offset n]
 dsh-link push <host:port> <localPath> [--dest remote]
-dsh-link unpair <fp|name>
+dsh-link unpair <fp|name|host:port>
 dsh-link peers                                     信任库、地址簿、证书指纹
-dsh-link discover [--timeout 1500]                 局域网 UDP 组播发现对端
 ```
 
-所有远程命令都支持 `--dir` 指定本机状态目录（默认 `~/.dsh-link`），`--code/--token/--fp` 用于首次配对。
+所有远程命令都支持 `--dir` 指定本机状态目录（默认 `~/.dsh-link`），`--code/--token/--fp` 用于首次配对。`up` 后台模式没有交互终端，root 档与灾难命令会按“无交互终端一律拒绝”处理；需要现场确认时用前台 `serve` 或在宿主的 `peer_link` 里开。
 
 ## 工具接口（DSH 插件侧）
 
-`src/plugin.js` 是宿主无关的适配层，`createPlugin({ daemon })` 返回 `tools`（9 个，含 JSON Schema 参数与 `handler`）和 `handlers` 映射；DSH 插件 API 变化时只改这一层。
+`src/plugin.js` 是宿主无关的适配层，`createPlugin({ daemon })` 返回 `tools`（11 个，含 JSON Schema 参数与 `handler`）和 `handlers` 映射；DSH 插件 API 变化时只改这一层。
 
 | 工具 | 说明 |
 |---|---|
-| `peer_pair_offer` | 生成 6 位码与 `dshlink://` 载荷（5 分钟、一次性） |
-| `peer_pair_accept` | 接受配对：`payload` 或 `host/port/code` |
+| `peer_link` | 开关：`on` 启动监听并返回配对码、载荷与 `qr_png`；`off` 停止并断开；`status` 看状态 |
+| `peer_pair_offer` | 生成 6 位码、`dshlink://` 载荷与 `qr_png` 路径（5 分钟、一次性；未启动会自动拉起监听） |
+| `peer_pair_accept` | 接受配对：`payload` / `host+port+code`，或只给 `code` 自动局域网发现（多台用 `pick`） |
+| `peer_discover` | 局域网扫描附近开启发现的设备 |
 | `peer_list` | 对端与 self：在线、地址、能力、授权窗口、信任与作业数 |
 | `peer_exec` | `shell` 取 `linux`/`shell`/`root`，`bg=true` 转后台任务 |
 | `peer_job` | `action` 取 `status`/`output`/`kill`/`list` |
@@ -104,6 +116,8 @@ bin/dsh-link.js        CLI 入口
 scripts/probe.mjs      M0 十项探测
 scripts/e2e.mjs        双端 e2e（host / client，含 --deny 拒绝路径）
 src/errors.js          15 个错误码
+src/net.js             局域网地址排序（优先物理网卡）
+src/qr.js              终端 / PNG 二维码渲染
 src/protocol.js        协议版本、限制常量、帧
 src/guard.js           灾难命令匹配
 src/spill.js           输出落盘仓库（配额 / TTL / LRU）
@@ -118,15 +132,15 @@ src/exec/tiers.js      平台映射与执行器
 src/transport/link.js  WSS + 加密帧 + 多路复用
 src/transport/tls.js   自签证书与指纹
 src/daemon.js          daemon 与工具分发
-src/plugin.js          DSH 工具适配层（9 个工具）
-test/*.test.mjs        node:test 用例（68 条）
+src/plugin.js          DSH 工具适配层（11 个工具）
+test/*.test.mjs        node:test 用例（74 条）
 docs/                  设计方案、安装与兼容矩阵、Android 真机验证记录
 ```
 
 ## 测试
 
 ```bash
-npm test              # 全部 68 条
+npm test              # 全部 74 条
 npm run test:stress   # 5 条压力用例
 
 # 双端 e2e：手机当被调方（可用 --deny 测拒绝路径）

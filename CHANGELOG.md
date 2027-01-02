@@ -1,5 +1,26 @@
 # 变更记录
 
+## 0.6.0（体面配对与开关）
+
+### 新增
+
+- **扫码配对**：引入 `qrcode` 依赖，`serve` / `up` / `code` 在终端直接打印 UTF-8 二维码，同时写 `pair-qr.png`（480px、600 权限）；`peer_pair_offer` / `peer_link` 返回 `qr_png` 路径。
+- **局域网发现与扫描配对**：`serve` / `up` 默认开启 UDP 组播发现（`--no-discovery` 关闭）；`dsh-link pair --scan [--pick]` 扫描附近设备并直接配对（TTY 下可交互选设备、输 6 位码）；`pair` 不再强制先手输 IP。
+- **后台开关**：`dsh-link up | on` 后台常驻并输出配对码/二维码；`down | off` 停止；`code` 查看/轮换当前码；`status` 看运行状态。状态文件 `daemon.json` / `offer.json` / `pair-qr.png` / `daemon.log`；配对码用掉或过期 1 秒内自动轮换。
+- **DSH 工具**：新增 `peer_link`（on / off / status，开局即返回配对码、载荷与二维码图片）与 `peer_discover`（局域网扫描）；`peer_pair_offer` 在监听未开时自动拉起并返回 `qr_png`；`peer_pair_accept` 支持只给 `code` 自动局域网发现（`pick` 选设备）。工具从 9 个增到 11 个。
+- **多网卡地址选择**：`src/net.js` 对网卡排序（物理网卡、私网地址优先，容器 / 虚拟网卡降权），`serve/up` 支持 `--ip` 覆盖。
+
+### 变更
+
+- `Daemon.stop()` 清空离线 offer 与 server 引用，可重复 `start/stop`（支持同一进程内开关）；新增 `running` 状态。
+- CLI 新增友好错误码：`E_NOT_RUNNING`、`E_START_FAILED`、`E_DISCOVERY_EMPTY`、`E_USAGE`。
+
+### 测试
+
+- `test/cli.test.mjs`：`up` 后台启动 / `status` / `code --json` + PNG 头校验 / `pair --payload` / `exec` / 用后配对码轮换 / `down`，以及 `pair --scan` 发现配对。
+- `test/plugin.test.mjs`：`peer_link` 开关与二维码、`peer_pair_offer` 自启动、`peer_pair_accept` 手输码。
+- 全部 **74 条** 通过。
+
 ## 0.5.1（Android 真机验证与修复）
 
 ### 真机验证

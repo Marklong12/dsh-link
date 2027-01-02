@@ -74,6 +74,7 @@ export class Daemon {
     this.uploads = new Map(); // uploadId → { dest, part, size, sha256, offset }
     this.caps = null;
     this.server = null;
+    this.running = false;
     this.port = 0;
     this.stopped = false;
     this.discovery = null;
@@ -169,6 +170,7 @@ export class Daemon {
       log: this.log
     });
     this.port = this.server.port;
+    this.running = true;
     this.server.on('session', (s) => {
       const fp = s.peer?.fp;
       if (!fp) return;
@@ -875,11 +877,15 @@ export class Daemon {
 
   stop() {
     this.stopped = true;
+    this.running = false;
     for (const st of this.reconnectState.values()) if (st.timer) clearTimeout(st.timer);
     this.reconnectState.clear();
     this.discovery?.stop();
+    this.discovery = null;
     this.jobs.stop();
     for (const p of this.peers.values()) p.session?.close('daemon stopping');
     this.server?.close();
+    this.server = null;
+    this.offers.clear();
   }
 }
