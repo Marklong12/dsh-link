@@ -1,0 +1,5 @@
+# 把 dsh-link 作为一行挂进 DSH 的 Web profile：行名必须是裸包名，
+# dsh-client-modules 才能把本包的 ./client 作为 /plugins/dsh-link/client.js 送出。
+- insert:
+    - id: dsh-link
+      name: 'dsh-link'

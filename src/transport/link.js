@@ -278,8 +278,30 @@ export function startServer({
   });
 
   return new Promise((resolve, reject) => {
-    httpsServer.once('error', reject);
+    let settled = false;
+    // ws 会把底层 httpsServer 的 listen 错误再转发一次；两个都监听并去重，
+    // 否则 EADDRINUSE 会作为未处理的 error 事件直接崩进程（调用方也无法回退端口）。
+    const fail = (e) => {
+      if (settled) return;
+      settled = true;
+      try {
+        wss.close();
+      } catch {}
+      try {
+        httpsServer.close();
+      } catch {}
+      reject(e);
+    };
+    httpsServer.once('error', fail);
+    wss.on('error', (e) => {
+      if (!settled) fail(e);
+      else log(`ws server error: ${e?.message || e}`);
+    });
     httpsServer.listen(port, host, () => {
+      if (settled) return;
+      settled = true;
+      httpsServer.removeListener('error', fail);
+      httpsServer.on('error', (e) => log(`https server error: ${e?.message || e}`));
       const actual = httpsServer.address().port;
       log(`listening ${host}:${actual}`);
       resolve({

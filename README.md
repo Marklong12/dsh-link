@@ -1,6 +1,6 @@
 # dsh-link
 
-DSH 内网双端调试插件：**配对即直连**。电脑与手机（已 root）各装一份，内网配对一次，之后两端共用一条加密双工连接，互为调试目标；手机既能被电脑调，也能自己调自己（`peer=self` 走 root 档）。配对支持**终端 / PNG 二维码扫码**、**局域网自动发现**与 6 位码三种方式，开关有 `up/on`、`down/off` 与 DSH 工具 `peer_link`。
+DSH 内网双端调试插件：**配对即直连**。电脑与手机（已 root）各装一份，内网配对一次，之后两端共用一条加密双工连接，互为调试目标；手机既能被电脑调，也能自己调自己（`peer=self` 走 root 档）。装进 DSH 后，**更多（左下角）› 设置 › 设备直连** 页面一键开关、直接显示可扫二维码与 6 位码、扫描附近设备并配对（插件页 `Plugins › dsh-link` 里点组件行的 `›` 也能进同一面板）；命令行和工具接口同样可用。
 
 - 设计文档：[docs/设计方案-v0.4.md](docs/设计方案-v0.4.md)
 - 安装与兼容矩阵：[docs/安装与兼容矩阵.md](docs/安装与兼容矩阵.md)
@@ -20,8 +20,32 @@ DSH 内网双端调试插件：**配对即直连**。电脑与手机（已 root�
 | M5 护栏与压力测试 | 完成 | 灾难命令与复合命令用例、8 并发、100 次重连风暴、3MB 日志洪泛、输出上限、2s 长任务 |
 | M6 打包与文档 | 完成 | 本文档、安装与兼容矩阵、npm 包清单、DSH 工具适配层（`src/plugin.js`） |
 | M7 体面配对与开关 | 完成 | 终端 / PNG 二维码、`pair --scan` 局域网发现、`up/on`·`down/off`·`code`·`status` 后台开关、`peer_link` / `peer_discover` 工具（共 11 个） |
+| M8 DSH 插件页一键连接 | 完成（真实 DSH 0.4.0-rc.2 已复验） | 设置 › 设备直连：一键开关、二维码/6 位码、附近设备扫描 + 输码配对、载荷配对、解绑；宿主半侧 `/dsh-link/api/*` 与 `ctx.tools` 11 个工具注册 |
 
-**74 条 `node:test` 用例全部通过**（`npm test`），含 5 条压力用例（`npm run test:stress`）；另在 Android 11 真机（redroid）跑通 13 项双端 e2e、5 项拒绝路径与 CLI 全流程，记录见 [docs/真机验证记录.md](docs/真机验证记录.md)。
+**78 条 `node:test` 用例全部通过**（`npm test`），含 5 条压力用例（`npm run test:stress`）；另在 Android 11 真机（redroid）跑通 13 项双端 e2e、5 项拒绝路径与 CLI 全流程，记录见 [docs/真机验证记录.md](docs/真机验证记录.md)。
+
+## 在 DSH 插件页一键连接（推荐）
+
+把仓库作为 DSH 插件装进 Web profile（DSH / DSH Go 引擎均可，需要 DSH 自带 Node 运行时）：
+
+```bash
+# 本机目录安装（link 语义，改代码后重启 DSH 生效）
+dsh plugin --profile web add link:/绝对路径/dsh-link
+# 发布到 npm / GitHub 后也可：dsh plugin --profile web add dsh-link 或 github:Marklong12/dsh-link
+```
+
+重启 DSH（`dsh web`）后从两处进入同一面板（英文界面显示为 `Settings › Device Link`）：
+
+- **更多（左下角 `···`）› 设置 › 设备直连**；
+- **插件页 `Plugins` › `dsh-link` › 点组件行 `›`（Configure dsh-link）**。
+
+页面上只有三块：
+
+1. **一键开启直连 / 关闭直连**：点一下就在 47820 监听（被占用自动换临时端口），状态与身份指纹实时显示。
+2. **扫码或输码配对**：大号二维码 + 6 位码 + 倒计时；码一次性，用掉或 5 分钟过期后 1 秒内自动换新，可手动「换一个码」、复制载荷、多网卡切换地址。
+3. **附近设备 / 已配对设备**：扫描局域网里开着直连的设备，点「配对」输入它屏幕上的 6 位码即连上；已配对设备显示在线状态，可二次确认解绑（双向撤销）。也可以直接粘贴 `dshlink://...` 载荷配对。
+
+页面只走同源 `/dsh-link/api/*`（校验 `x-dsh-link` 头与同源来源），流量仅在本机 DSH 与内网设备之间；关掉页面不会关直连。检测到终端里 `dsh-link up` 起的后台实例时会提示先 `dsh-link down`，避免两个进程共用状态目录。宿主半侧同时把 11 个 `peer_*` 工具注册进 `ctx.tools`，因此对话里也能让模型调用 `peer_link` / `peer_exec` 等。
 
 ## 安装与三步上手
 
@@ -113,6 +137,11 @@ dsh-link peers                                     信任库、地址簿、证�
 
 ```
 bin/dsh-link.js        CLI 入口
+dsh/index.js           DSH 宿主半侧（/dsh-link/api 路由 + 工具注册）
+dsh/api.js             页面控制器（开关/二维码/发现/配对/解绑）
+dsh/route.js           页面同源 HTTP 通道与守卫
+dsh/client.js          DSH 浏览器半侧（设置 › 设备直连 / 插件行配置页）
+cordis.patch.yml       DSH bundle 挂载补丁
 scripts/probe.mjs      M0 十项探测
 scripts/e2e.mjs        双端 e2e（host / client，含 --deny 拒绝路径）
 src/errors.js          15 个错误码
@@ -133,15 +162,16 @@ src/transport/link.js  WSS + 加密帧 + 多路复用
 src/transport/tls.js   自签证书与指纹
 src/daemon.js          daemon 与工具分发
 src/plugin.js          DSH 工具适配层（11 个工具）
-test/*.test.mjs        node:test 用例（74 条）
+test/*.test.mjs        node:test 用例（78 条）
 docs/                  设计方案、安装与兼容矩阵、Android 真机验证记录
 ```
 
 ## 测试
 
 ```bash
-npm test              # 全部 74 条
+npm test              # 全部 78 条
 npm run test:stress   # 5 条压力用例
+npm run test:dsh      # DSH 插件宿主 API + 客户端 bundle（已含在全量里）
 
 # 双端 e2e：手机当被调方（可用 --deny 测拒绝路径）
 node scripts/e2e.mjs host --port 47820 --name phone --dir /tmp/e2e-host
@@ -152,6 +182,6 @@ node scripts/e2e.mjs client --host 127.0.0.1 --port 47820 --code <6位码> --fp 
 ## 已知边界（尚未完成项）
 
 - **Android 真机已测，DSH Go 内待复跑**：Android 11（redroid，uid 2000）上 `probe`、13 项 e2e、拒绝路径、CLI 配对/免码重连/解绑撤销全通，详见 `docs/真机验证记录.md`。仍待 DSH Go 确认：宿主插件入口、proot 内能否调 Magisk `su`、锁屏与后台保活、以及 Magisk `su -c` 形态（真机目前验证的是 AOSP toybox `su 0 /system/bin/sh -c`）。
-- **DSH 宿主的插件注册入口尚未落到具体 API**：`src/plugin.js` 只提供工具定义与 handler，等确认 DSH 插件形态后在外层接上。
+- **DSH 插件页已按 0.4.0-rc.2 真实验证，DSH Go 宿主待复跑**：在 Node 24 + `@deepseek-ai/dsh@0.4.0-rc.2`（`--profile web`）里真实加载并打开 Chromium 走通：设置导航出现设备直连、一键开启生成 SVG 二维码与 6 位码、换码、关闭；`/dsh-link/api/*` 同源调用与守卫、11 个 `peer_*` 工具注册、CLI 用页面载荷配对并 `exec` 均已复验。若装进其它 DSH 版本后页面不出现，先查 `dsh --profile web --dump-config | grep dsh-link` 与 Host 启动日志里的 `[dsh-link]` 行。
 - **锁屏确认 UI**：daemon 侧已按“锁屏 / 无前台即拒绝”设计接口（`approval.grant(..., {locked, front})`），手机端接入时由宿主提供锁屏状态与弹窗。
 - **adb 代理 root**：仅在 M0 判定 proot 内 `su` 不通时启用，当前按 `su` 路径实现。

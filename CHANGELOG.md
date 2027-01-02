@@ -1,5 +1,26 @@
 # 变更记录
 
+## 0.7.0（DSH 插件页一键连接）
+
+### 新增
+
+- **DSH 双面插件**：`package.json` 增加 `dsh.bundle.patch` 与 `dsh.client`（`platform: "web"`），根导出指向宿主半侧 `dsh/index.js`，新增 `cordis.patch.yml` 与 `dsh/client.js`；装进 DSH 后在 **设置 › 设备直连** 出现专属页面。
+- **页面能力**：一键开启 / 关闭直连（47820 被占用自动换端口）；大号 SVG 二维码 + 6 位码 + 倒计时，一次性码用掉/过期自动轮换；换码、复制载荷、多网卡切换；局域网扫描附近设备并输 6 位码配对；粘贴 `dshlink://` 载荷配对；已配对设备在线状态与二次确认解绑。
+- **宿主 HTTP 通道**：`/dsh-link/api/*`（`state` / `on` / `off` / `refresh` / `discover` / `pair` / `unpair`），校验 `x-dsh-link` 头、`Sec-Fetch-Site` 与 `Origin`/Host；REST 风格 `makeApi` 同源调用。
+- **DSH 工具注册**：宿主半侧把 `src/plugin.js` 的 11 个 `peer_*` 工具注册进 `ctx.tools`（`ctx.tools` 缺席时静默跳过），对话里可直接开关与调用。
+- **防冲突**：检测同状态目录下 `dsh-link up` 后台实例（`daemon.json` pid 存活）时页面提示先 `down`，避免双进程共用 identity/trust。
+- **真实 DSH 0.4.0-rc.2 验证**：Node 24 + Web profile 真机复验——设置导航出现设备直连，点开渲染面板，开启生成 SVG 二维码 + 6 位码，换码、关闭、`/dsh-link/api/*`（同源 + 守卫）、载荷配对与 `exec`、11 个工具注册全通。
+
+### 修复
+
+- **端口占用崩溃**：`startServer()` 现在同时监听 `httpsServer` 与 `WebSocketServer` 的 `error` 事件并去重，`EADDRINUSE` 作为 Promise reject 返回而不是未处理 error 事件崩进程；面板由此能自动回退临时端口，`dsh-link up` 失败日志也更干净。
+- **插件页签名对齐 0.4.0-rc.2**：客户端 `settings.section` 注册加上 `module: "dsh-link"`（插件页按 `section.module === 包名` 把分区挂到该插件组件行；Settings 对话框本就不校验），`ctx.slots.inject` 回调改为返回 disposer 的普通函数（官方示例写法）；宿主半侧 `inject` 声明 `['webServer', 'tools']` 才能拿到 `ctx.webServer` / `ctx.tools`；`state()` 过滤掉自己指纹（DSH 宿主握手会把自身 fp 写进 trust）。
+
+### 测试
+
+- `test/dsh-plugin.test.mjs`：宿主 HTTP 全流程（开关、二维码、载荷配对、换码、错误码、双向解绑、守卫 403）、端口占用回退、客户端 bundle lazy-CJS 契约与 `settings.section` 注册、React 交互流程（开启 → 二维码/码 → 扫描 → 输码配对）。
+- 全部 **78 条** 通过（5 条压力用例另计）。
+
 ## 0.6.0（体面配对与开关）
 
 ### 新增

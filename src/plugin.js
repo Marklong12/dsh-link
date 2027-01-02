@@ -36,7 +36,7 @@ function need(args, key) {
 /**
  * @param {{daemon: import('./daemon.js').Daemon, version?: string}} opts
  */
-export function createPlugin({ daemon, version = '0.6.0' }) {
+export function createPlugin({ daemon, version = '0.7.0' }) {
   /** 确保本机 daemon 已启动（默认 47820，被占用时退回临时端口），idempotent */
   const ensureStarted = async (args = {}) => {
     if (daemon.running) return { port: daemon.port, fp: daemon.identity.fp, certFp: daemon.certFp };
