@@ -1,5 +1,31 @@
 # 变更记录
 
+## 0.8.0（DSH Go 手机端宿主适配）
+
+### 新增
+
+- **DSH Go 原生界面**：`package.json` 新增 `dshGo` 清单（`composer.actions` 输入框胶囊「直连」、`composer.strip` 状态条、`panels` 面板 `link`），由新增的 `dsh/go.js` 通过 `ctx.inject(['dshGo'], ...)` 注册原生面板 **设备直连**、状态条与胶囊；App 内可开关直连、看二维码与 6 位码、扫描附近设备、输 6 位码或粘贴 `dshlink://` 载荷配对、二次确认解绑。
+- **视图按 App 能力降级**：`caps.components` 具备 `form`/`textField` 等 v2 组件时输出 `v: 2` 表单视图；旧 App 退回 v1 视图（只开关 / 看码 / 看列表，输码引导到网页版设置页）。
+- **`qrPngDataUrl()`**：`src/qr.js` 新增 PNG data URL 输出（约 3 KB），供原生面板 `image` 组件绑定二维码。
+- **proot / DSH Go 宿主探测**：`tiers.js` 新增 `isProotEnv()` 与 `detectPlatform()` 的 `proot`/`dshGo`/`runtimeRoot` 字段；proot 内 shell 档 `root_kind` 标为 `proot`；`Daemon._info` 默认走 proot 根的 linux 档并返回 `host: 'dsh-go'` 与能力 `notes`；`scripts/probe.mjs` 同步文案。
+- **`su` 真伪 root 校验**：`probeSu()` 要求 `uid=0` 且 `/data/data` 可读（`REALROOT`）才算真 root，proot 假 root 在能力表 notes 与 `root` 档说明中明确标注不可用；新增 `su -M -c`（`mount-master-short`）、`/debug_ramdisk/su`、`/data/adb/ksu/bin/su` 候选。
+
+### 兼容
+
+- `package.json` 声明 `engines.dsh: ">=0.3.0-rc.1 <0.5.0-0"`；已在 DSH `0.3.0-rc.2`（DSH Go 运行时锁定版本）与 `0.4.0-rc.2` 上加载验证。
+- 没有 `dshGo` 服务的桌面/网页版 DSH 不进入原生分支，行为不变。
+
+### 验证
+
+- 官方 `@dsh-go/plugin-kit` 校验器 `check.mjs . --load --lang zh`：退出码 0，胶囊 / 状态条 / 面板各 1，zh/en × features/plugin 4 个视图均能显示；测试宿主跑通 `view`/`invoke(toggle, copyPayload)`/`subscribe`。
+- DSH `0.3.0-rc.2` + Node 24 + Chromium 390px 视口：设置页出现设备直连，一键开启返回 200，显示 SVG 二维码与 6 位码。
+
+### 测试
+
+- 新增 `test/dsh-go.test.mjs`（11 条）：原生面板 v2/v1 视图、表单绑定、全部动作（开关 / 刷新 / 换码 / 复制载荷 / 扫描 / 选设备 / 输码与载荷配对 / 多设备自动发现 / 解绑确认）、数据推送与状态条、`installDshGo` 的注入边界与释放。
+- `test/tiers.test.mjs` 新增 7 条：proot 环境识别、`detectPlatform`、proot shell 的 `root_kind`、`su -M -c` 映射、`probeSu` 真/假/坏 root、能力表 notes、`Daemon._info` 的 `host=dsh-go`。
+- 全部 **96 条** 通过（5 条压力用例另计）。
+
 ## 0.7.0（DSH 插件页一键连接）
 
 ### 新增

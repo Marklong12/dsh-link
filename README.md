@@ -1,6 +1,6 @@
 # dsh-link
 
-DSH 内网双端调试插件：**配对即直连**。电脑与手机（已 root）各装一份，内网配对一次，之后两端共用一条加密双工连接，互为调试目标；手机既能被电脑调，也能自己调自己（`peer=self` 走 root 档）。装进 DSH 后，**更多（左下角）› 设置 › 设备直连** 页面一键开关、直接显示可扫二维码与 6 位码、扫描附近设备并配对（插件页 `Plugins › dsh-link` 里点组件行的 `›` 也能进同一面板）；命令行和工具接口同样可用。
+DSH 内网双端调试插件：**配对即直连**。电脑与手机（已 root）各装一份，内网配对一次，之后两端共用一条加密双工连接，互为调试目标；手机既能被电脑调，也能自己调自己（`peer=self` 走 root 档）。装进 DSH 网页版后，**更多（左下角）› 设置 › 设备直连** 页面一键开关、直接显示可扫二维码与 6 位码、扫描附近设备并配对（插件页 `Plugins › dsh-link` 里点组件行的 `›` 也能进同一面板）；装进 **DSH Go 手机端** 后，App 里有原生面板 `设备直连`、输入框胶囊 `直连` 与状态条；命令行和工具接口同样可用。
 
 - 设计文档：[docs/设计方案-v0.4.md](docs/设计方案-v0.4.md)
 - 安装与兼容矩阵：[docs/安装与兼容矩阵.md](docs/安装与兼容矩阵.md)
@@ -11,8 +11,8 @@ DSH 内网双端调试插件：**配对即直连**。电脑与手机（已 root�
 
 | 阶段 | 状态 | 说明 |
 |---|---|---|
-| M0 环境验证 | 桌面与 Android 实测通过，待 DSH Go 内复跑 | `scripts/probe.mjs` 十项探测；Android 11（redroid，uid 2000）实测 `su` 形态为 `su 0 /system/bin/sh -c` |
-| G0 方案冻结 | 待 DSH Go 结论 | proot 内能否提权需真机确认；不通就转电脑端 `adb` 代理，接口不变 |
+| M0 环境验证 | 桌面与 Android 实测通过；DSH Go / proot 探测已适配 | `scripts/probe.mjs` 十项探测；Android 11（redroid，uid 2000）实测 `su` 形态为 `su 0 /system/bin/sh -c`；proot 内 `su` 返回 uid=0 但读不到 `/data/data` 判定为假 root，不算可用 |
+| G0 方案冻结 | 按 proot 现状定稿 | proot 内不做提权承诺（假 root 已识别），真 root 走 Magisk `su` / adb 代理，接口不变 |
 | M1 配对与双工连接 | 完成 | 6 位码 / 一次性 token、二维码 fp 带外校验、TOFU、证书与公钥 pin、X25519+HKDF+AES-256-GCM、WSS、双向多路复用、心跳、断线回调、自动重连（退避+地址簿） |
 | M2 执行层与护栏 | 完成 | 手机三档与桌面三平台映射、root 30 分钟固定窗口、灾难命令逐次确认、15 个错误码、最简调用日志 |
 | M3 文件、画像与传输 | 完成 | `fs` 五种只读操作、`info` 分节（32KB/节、256KB 总上限）、`transfer` pull/push 分块+sha256+断点续传、落盘配额与 TTL、WSL `host_cwd` |
@@ -21,8 +21,9 @@ DSH 内网双端调试插件：**配对即直连**。电脑与手机（已 root�
 | M6 打包与文档 | 完成 | 本文档、安装与兼容矩阵、npm 包清单、DSH 工具适配层（`src/plugin.js`） |
 | M7 体面配对与开关 | 完成 | 终端 / PNG 二维码、`pair --scan` 局域网发现、`up/on`·`down/off`·`code`·`status` 后台开关、`peer_link` / `peer_discover` 工具（共 11 个） |
 | M8 DSH 插件页一键连接 | 完成（真实 DSH 0.4.0-rc.2 已复验） | 设置 › 设备直连：一键开关、二维码/6 位码、附近设备扫描 + 输码配对、载荷配对、解绑；宿主半侧 `/dsh-link/api/*` 与 `ctx.tools` 11 个工具注册 |
+| M9 DSH Go 手机端宿主适配 | 完成（官方 `@dsh-go/plugin-kit` 实测 + DSH 0.3.0-rc.2 复验） | `package.json` 声明 `dshGo` 清单；`ctx.dshGo` 原生面板 `设备直连`、状态条、输入框胶囊；视图 v2 表单 / v1 降级；proot 环境识别与 `su` 真伪 root 校验 |
 
-**78 条 `node:test` 用例全部通过**（`npm test`），含 5 条压力用例（`npm run test:stress`）；另在 Android 11 真机（redroid）跑通 13 项双端 e2e、5 项拒绝路径与 CLI 全流程，记录见 [docs/真机验证记录.md](docs/真机验证记录.md)。
+**96 条 `node:test` 用例全部通过**（`npm test`），含 5 条压力用例（`npm run test:stress`）；另在 Android 11 真机（redroid）跑通 13 项双端 e2e、5 项拒绝路径与 CLI 全流程，记录见 [docs/真机验证记录.md](docs/真机验证记录.md)。
 
 ## 在 DSH 插件页一键连接（推荐）
 
@@ -46,6 +47,24 @@ dsh plugin --profile web add link:/绝对路径/dsh-link
 3. **附近设备 / 已配对设备**：扫描局域网里开着直连的设备，点「配对」输入它屏幕上的 6 位码即连上；已配对设备显示在线状态，可二次确认解绑（双向撤销）。也可以直接粘贴 `dshlink://...` 载荷配对。
 
 页面只走同源 `/dsh-link/api/*`（校验 `x-dsh-link` 头与同源来源），流量仅在本机 DSH 与内网设备之间；关掉页面不会关直连。检测到终端里 `dsh-link up` 起的后台实例时会提示先 `dsh-link down`，避免两个进程共用状态目录。宿主半侧同时把 11 个 `peer_*` 工具注册进 `ctx.tools`，因此对话里也能让模型调用 `peer_link` / `peer_exec` 等。
+
+## 在 DSH Go 手机端宿主里使用（原生界面）
+
+DSH Go 的 App 界面是原生 Flutter，看不到 DSH Web 的设置页。0.8.0 起 `package.json` 带 `dshGo` 清单，并由 `dsh/go.js` 通过 `ctx.dshGo` 提供原生界面（没有 `dsh-go-bridge` 的网页版 DSH 不受影响）：
+
+- **面板「设备直连」**：出现在 App 的全部功能 / 插件详情里，开关直连、看二维码与 6 位码、扫描附近设备、输码配对（6 位码）、粘贴 `dshlink://` 载荷配对、解绑（二次确认）。
+- **输入框胶囊「直连」**：点一下直接打开同一面板。
+- **状态条**：输入框上方一行显示「直连已开启 123456 · 端口 47820」或「设备直连未开启 · 点此开启」，点按打开面板。
+- **视图降级**：App 支持 v2 表单组件（`form`/`textField` 等）时用 `v: 2` 视图，可直接在 App 里输入配对码/载荷；旧版 App 退回 v1 视图（只能开关、看码、看列表，输码引导去网页版设置页）。
+- 装法与网页版相同，在 DSH Go 的引擎终端里：
+
+```bash
+# DSH Go 内置 Linux（引擎锁定 DSH 0.3.0-rc.2，Node 24）
+dsh plugin --profile web add link:/绝对路径/dsh-link
+# 重启 DSH Go 的引擎 / App 后，在 App 里打开 全部功能或插件详情 › 设备直连
+```
+
+官方校验器可离线检查原生清单与视图（`@dsh-go/plugin-kit` 的 `check.mjs . --load`，需 Node 24）。DSH Go 的引擎跑在 proot Ubuntu 里，`probe` / `caps` 会把宿主标成 `dsh-go`、`root_kind=proot` 并给出说明；proot 里的 `su` 若只回 `uid=0` 却列不动 `/data/data`，按假 root 处理，不会把 root 档标成可用。
 
 ## 安装与三步上手
 
@@ -115,7 +134,7 @@ dsh-link peers                                     信任库、地址簿、证�
 
 | 平台 | linux | shell | root |
 |---|---|---|---|
-| Android（DSH Go 内置 Linux / proot） | proot `bash -c`（root_kind=proot） | `/system/bin/sh -c`，uid 2000（root_kind=android） | `su -c`（Magisk，失败尝试 `su --mount-master -c`） |
+| Android（DSH Go 内置 Linux / proot） | proot `bash -c`（root_kind=proot） | `/system/bin/sh -c`（proot 内仍标 root_kind=proot） | `su -c` / `su --mount-master -c` / `su -M -c` / `su 0 /system/bin/sh -c`，且需 `uid=0` 同时 `/data/data` 可读才算真 root |
 | Linux 桌面 | `bash -lc` | `/bin/sh -c` | `sudo -n /bin/bash -c`（需 NOPASSWD） |
 | macOS | `bash -lc` | `/bin/sh -c` | `sudo -n <bash> -c`（需 NOPASSWD） |
 | Windows | `wsl.exe -- bash -lc` | `powershell.exe`（强制 UTF-8） | 不可用，`E_TIER_UNAVAILABLE` |
@@ -141,6 +160,7 @@ dsh/index.js           DSH 宿主半侧（/dsh-link/api 路由 + 工具注册）
 dsh/api.js             页面控制器（开关/二维码/发现/配对/解绑）
 dsh/route.js           页面同源 HTTP 通道与守卫
 dsh/client.js          DSH 浏览器半侧（设置 › 设备直连 / 插件行配置页）
+dsh/go.js              DSH Go 原生半侧（原生面板 / 状态条 / 胶囊 + 视图降级）
 cordis.patch.yml       DSH bundle 挂载补丁
 scripts/probe.mjs      M0 十项探测
 scripts/e2e.mjs        双端 e2e（host / client，含 --deny 拒绝路径）
@@ -162,16 +182,17 @@ src/transport/link.js  WSS + 加密帧 + 多路复用
 src/transport/tls.js   自签证书与指纹
 src/daemon.js          daemon 与工具分发
 src/plugin.js          DSH 工具适配层（11 个工具）
-test/*.test.mjs        node:test 用例（78 条）
+test/*.test.mjs        node:test 用例（96 条）
 docs/                  设计方案、安装与兼容矩阵、Android 真机验证记录
 ```
 
 ## 测试
 
 ```bash
-npm test              # 全部 78 条
+npm test              # 全部 96 条
 npm run test:stress   # 5 条压力用例
 npm run test:dsh      # DSH 插件宿主 API + 客户端 bundle（已含在全量里）
+npm run test:dsh-go   # DSH Go 原生面板 / 状态条 / 动作（已含在全量里）
 
 # 双端 e2e：手机当被调方（可用 --deny 测拒绝路径）
 node scripts/e2e.mjs host --port 47820 --name phone --dir /tmp/e2e-host
@@ -181,7 +202,7 @@ node scripts/e2e.mjs client --host 127.0.0.1 --port 47820 --code <6位码> --fp 
 
 ## 已知边界（尚未完成项）
 
-- **Android 真机已测，DSH Go 内待复跑**：Android 11（redroid，uid 2000）上 `probe`、13 项 e2e、拒绝路径、CLI 配对/免码重连/解绑撤销全通，详见 `docs/真机验证记录.md`。仍待 DSH Go 确认：宿主插件入口、proot 内能否调 Magisk `su`、锁屏与后台保活、以及 Magisk `su -c` 形态（真机目前验证的是 AOSP toybox `su 0 /system/bin/sh -c`）。
-- **DSH 插件页已按 0.4.0-rc.2 真实验证，DSH Go 宿主待复跑**：在 Node 24 + `@deepseek-ai/dsh@0.4.0-rc.2`（`--profile web`）里真实加载并打开 Chromium 走通：设置导航出现设备直连、一键开启生成 SVG 二维码与 6 位码、换码、关闭；`/dsh-link/api/*` 同源调用与守卫、11 个 `peer_*` 工具注册、CLI 用页面载荷配对并 `exec` 均已复验。若装进其它 DSH 版本后页面不出现，先查 `dsh --profile web --dump-config | grep dsh-link` 与 Host 启动日志里的 `[dsh-link]` 行。
+- **Android 真机已测，DSH Go 宿主已适配、真机仍待确认**：Android 11（redroid，uid 2000）上 `probe`、13 项 e2e、拒绝路径、CLI 配对/免码重连/解绑撤销全通，详见 `docs/真机验证记录.md`。DSH Go 侧已在官方 `@dsh-go/plugin-kit` 测试宿主与 DSH 0.3.0-rc.2（引擎锁定版本）上验证原生面板 / 状态条 / 动作与设置页；仍待真机确认：proot 内能否调起 Magisk `su`（假 root 已被识别并降级）、锁屏与后台保活、Magisk `su -c` 的实际形态。
+- **DSH 插件页已按 0.4.0-rc.2 真实验证，DSH Go 宿主已按 0.3.0-rc.2 / 官方插件测试宿主验证**：在 Node 24 + `@deepseek-ai/dsh@0.4.0-rc.2`（`--profile web`）里真实加载并打开 Chromium 走通：设置导航出现设备直连、一键开启生成 SVG 二维码与 6 位码、换码、关闭；`/dsh-link/api/*` 同源调用与守卫、11 个 `peer_*` 工具注册、CLI 用页面载荷配对并 `exec` 均已复验。若装进其它 DSH 版本后页面不出现，先查 `dsh --profile web --dump-config | grep dsh-link` 与 Host 启动日志里的 `[dsh-link]` 行。
 - **锁屏确认 UI**：daemon 侧已按“锁屏 / 无前台即拒绝”设计接口（`approval.grant(..., {locked, front})`），手机端接入时由宿主提供锁屏状态与弹窗。
 - **adb 代理 root**：仅在 M0 判定 proot 内 `su` 不通时启用，当前按 `su` 路径实现。

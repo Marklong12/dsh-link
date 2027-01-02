@@ -19,21 +19,48 @@ const exists = (p) => {
   }
 };
 
-export function detectPlatform() {
+/**
+ * 是否运行在 proot（或 tawcroot）里：Termux 的 $PREFIX、进程映射里的 libproot，
+ * 或 TracerPid 指向 proot/tawcroot —— DSH Go 的引擎就跑在 proot Ubuntu 里，
+ * 它对外显示 uid=0 但只是 proot 的假 root。
+ */
+export function isProotEnv(env = process.env) {
+  if (env.PREFIX) return true;
+  try {
+    if (/proot|tawcroot/i.test(fs.readFileSync('/proc/self/maps', 'utf8').slice(0, 200000))) return true;
+  } catch {}
+  try {
+    const st = fs.readFileSync('/proc/self/status', 'utf8');
+    const m = /TracerPid:\s*(\d+)/.exec(st);
+    if (m && Number(m[1]) > 0) {
+      const pid = m[1];
+      let name = '';
+      try {
+        name += fs.readFileSync(`/proc/${pid}/comm`, 'utf8');
+      } catch {}
+      try {
+        name += ' ' + fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+      } catch {}
+      if (/proot|tawcroot/i.test(name)) return true;
+    }
+  } catch {}
+  return false;
+}
+
+export function detectPlatform(env = process.env) {
   if (process.platform === 'win32') return { kind: 'win32', root_kind: 'host', isDesktop: true, isWindows: true };
   if (process.platform === 'darwin') return { kind: 'darwin', root_kind: 'host', isDesktop: true };
   const android = exists('/system/bin/sh') || exists('/system/bin/app_process');
+  const proot = isProotEnv(env);
+  // DSH Go（手机端宿主）会把自己的 rootfs 路径和 direct 标记传给引擎
+  const runtimeRoot = env.DSH_GO_RUNTIME_ROOT || null;
+  const dshGo = !!(env.DSH_GO_RUNTIME_ROOT || env.DSH_GO_DIRECT_MAIN);
+  const base = { proot, dshGo, runtimeRoot };
   if (android) {
-    const proot = !!process.env.PREFIX || (() => {
-      try {
-        return /proot/i.test(fs.readFileSync('/proc/self/maps', 'utf8').slice(0, 200000));
-      } catch {
-        return false;
-      }
-    })();
-    return { kind: proot ? 'android-proot' : 'android', root_kind: 'android', isDesktop: false };
+    return { kind: proot ? 'android-proot' : 'android', root_kind: 'android', isDesktop: false, ...base };
   }
-  return { kind: 'linux', root_kind: 'host', isDesktop: true };
+  if (proot) return { kind: 'linux', root_kind: 'proot', isDesktop: false, ...base };
+  return { kind: 'linux', root_kind: 'host', isDesktop: true, ...base };
 }
 
 /** 最小执行器：给能力探测与真实调用共用，带超时与进程组终止 */
@@ -180,7 +207,10 @@ export function tierCommand(platform, tier, cmd) {
       if (!platform.bash) return { unavailable: '未找到 bash，linux 档不可用' };
       return { file: platform.bash, args: ['-c', cmd], root_kind: 'proot' };
     }
-    if (tier === 'shell') return { file: '/system/bin/sh', args: ['-c', cmd], root_kind: 'android' };
+    if (tier === 'shell') {
+      // proot 里的 /system/bin/sh 仍在 proot 的根与 uid 映射下，root_kind 不能报 android
+      return { file: '/system/bin/sh', args: ['-c', cmd], root_kind: platform.proot ? 'proot' : 'android' };
+    }
     if (tier === 'root') {
       if (!platform.su) return { unavailable: 'su 不可用' };
       return { file: platform.su, args: suArgs(platform.suMode, cmd), root_kind: 'android' };
@@ -204,33 +234,46 @@ export function tierCommand(platform, tier, cmd) {
 export const SU_MODES = [
   { mode: 'flag', label: 'su -c', args: (cmd) => ['-c', cmd] },
   { mode: 'mount-master', label: 'su --mount-master -c', args: (cmd) => ['--mount-master', '-c', cmd] },
+  { mode: 'mount-master-short', label: 'su -M -c', args: (cmd) => ['-M', '-c', cmd] },
   { mode: 'who', label: 'su 0 /system/bin/sh -c', args: (cmd) => ['0', '/system/bin/sh', '-c', cmd] }
 ];
+
+/** su 探测命令：uid 为 0 且能列 /data/data 才算真 root（proot 的假 root 列不动 /data/data） */
+export const SU_PROBE_CMD = 'echo uid=$(id -u); ls /data/data >/dev/null 2>&1 && echo REALROOT';
 
 export function suArgs(mode, cmd) {
   const m = SU_MODES.find((x) => x.mode === mode) || SU_MODES[0];
   return m.args(cmd);
 }
 
-/** 依次尝试 su 候选与调用形态，返回第一组能拿到 uid=0 的组合 */
-export async function probeSu({ candidates, timeoutMs = 8000 } = {}) {
-  const bins = candidates || ['su', '/system/bin/su', '/system/xbin/su', '/sbin/su'];
+/** 依次尝试 su 候选与调用形态，返回第一组能拿到真 root（uid=0 且 /data/data 可列）的组合 */
+export async function probeSu({ candidates, timeoutMs = 8000, probe = SU_PROBE_CMD } = {}) {
+  const bins = candidates || ['su', '/system/bin/su', '/system/xbin/su', '/sbin/su', '/debug_ramdisk/su', '/data/adb/ksu/bin/su'];
   const tried = [];
   for (const bin of bins) {
     const usable = bin === 'su' ? true : exists(bin);
     if (!usable) continue;
     for (const m of SU_MODES) {
-      const r = await runProcess(bin, m.args('id'), { timeoutMs });
-      const hit = ok(r) && /uid=0/.test(r.stdout || '');
+      const r = await runProcess(bin, m.args(probe), { timeoutMs });
+      const out = r.stdout || '';
+      const uid0 = /(?:^|[\s;])uid=0(?:\s|$)/.test(out);
+      const real = /REALROOT/.test(out);
+      const hit = ok(r) && uid0 && real;
       tried.push({
-        bin, mode: m.mode, ok: hit,
+        bin, mode: m.mode, ok: hit, uid0, fake: uid0 && !real,
         stderr: (r.stderr || '').trim().slice(0, 120),
-        stdout: (r.stdout || '').trim().slice(0, 80)
+        stdout: out.trim().slice(0, 80)
       });
       if (hit) return { bin, mode: m.mode, tried };
     }
   }
   return { bin: null, mode: null, tried };
+}
+
+function prootRootNote(res) {
+  if (res.tried.some((t) => t.fake)) return 'proot 里 su 只拿到假 root（/data/data 不可读）；真 root 需 adb 代理或 DSH Go 手机工具';
+  if (res.tried.length) return 'proot 内 su 候选均失败；真 root 需 adb 代理或 DSH Go 手机工具';
+  return 'proot 内没有 su；真 root 需 adb 代理或 DSH Go 手机工具';
 }
 
 /**
@@ -253,7 +296,7 @@ export async function probeCapabilities({ platform = detectPlatform(), timeoutMs
 
     const suCandidates = ['su', '/system/bin/su', '/system/xbin/su', '/sbin/su'].filter((b) => b === 'su' || exists(b));
     // 只探测磁盘上存在的候选，避免 PATH 里的 su 反复触发弹窗
-    const diskSu = ['/system/bin/su', '/system/xbin/su', '/sbin/su'].filter(exists);
+    const diskSu = ['/system/bin/su', '/system/xbin/su', '/sbin/su', '/debug_ramdisk/su', '/data/adb/ksu/bin/su'].filter(exists);
     const res = await probeSu({ candidates: diskSu.length ? diskSu : suCandidates, timeoutMs });
     if (res.bin) {
       p.su = res.bin;
@@ -262,15 +305,41 @@ export async function probeCapabilities({ platform = detectPlatform(), timeoutMs
     } else {
       p.su = null;
       p.suMode = null;
-      if (res.tried.length) caps.notes.push(`su 候选均失败：${res.tried.map((t) => `${t.bin} ${t.mode}`).join(', ')}`);
+      const fake = res.tried.filter((t) => t.fake);
+      if (fake.length) {
+        caps.notes.push(
+          `su 返回 uid=0 但读不到 /data/data（proot 假 root 或未真正提权，${fake.map((t) => `${t.bin} ${t.mode}`).join(', ')}），root 档不可用`
+        );
+      } else if (res.tried.length) {
+        caps.notes.push(`su 候选均失败：${res.tried.map((t) => `${t.bin} ${t.mode}`).join(', ')}`);
+      }
+    }
+
+    if (p.dshGo) {
+      caps.notes.push(
+        `DSH Go 宿主：${p.proot ? 'proot 内置 Linux（假 root，Android 侧文件需通过手机工具或真 su）' : 'direct 模式在 Android 上运行'}${p.runtimeRoot ? `，rootfs=${p.runtimeRoot}` : ''}`
+      );
+    }
+    if (p.proot) {
+      caps.notes.push('proot 内：linux 档是 proot 根；shell 档的 /system/bin/sh 仍在 proot 里（root_kind=proot），不是 Android 侧 shell');
     }
 
     caps.tiers.linux = { available: !!bash, via: bash, note: 'proot 根' };
-    caps.tiers.shell = { available: exists('/system/bin/sh'), via: '/system/bin/sh', note: 'uid 2000，等价 adb shell' };
+    caps.tiers.shell = exists('/system/bin/sh')
+      ? {
+          available: true,
+          via: '/system/bin/sh',
+          note: p.proot ? 'proot 内执行，root_kind=proot' : 'uid 2000，等价 adb shell'
+        }
+      : { available: false, via: null, note: '找不到 /system/bin/sh' };
     caps.tiers.root = {
       available: !!p.su,
       via: p.su ? `${p.su} (${p.suMode})` : null,
-      note: p.su ? `su 形态：${p.suMode}` : 'su 候选均未返回 uid=0，按方案走 adb 代理兜底'
+      note: p.su
+        ? `su 形态：${p.suMode}`
+        : p.proot
+          ? prootRootNote(res)
+          : 'su 候选均未返回 uid=0，按方案走 adb 代理兜底'
     };
   } else if (p.kind === 'win32') {
     const wsl = await runProcess('wsl.exe', ['-e', 'true'], { timeoutMs }).then((r) => !r.spawnError);

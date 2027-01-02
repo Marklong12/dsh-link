@@ -554,7 +554,10 @@ export class Daemon {
     const want = params.sections || 'core';
     const all = ['core', 'props', 'storage', 'packages', 'processes', 'ports', 'security'];
     const list = want === 'all' ? all : String(want).split(',').map((s) => s.trim()).filter(Boolean);
-    const shell = params.shell || (this.platform.isDesktop ? 'linux' : 'shell');
+    const caps = await this.capabilities();
+    // proot（DSH Go / Termux proot）里默认走拼图根的 bash，Android 侧命令单独补
+    const prootBash = !!(this.platform.proot && this.platform.bash);
+    const shell = params.shell || (this.platform.isDesktop || prootBash ? 'linux' : 'shell');
     const gather = async (cmd) => {
       try {
         const r = await runTier({ platform: this.platform, tier: shell, cmd, timeoutMs: 8000 });
@@ -568,7 +571,11 @@ export class Daemon {
     for (const s of list) {
       let text = '';
       if (s === 'core') {
-        if (this.platform.kind.startsWith('android')) {
+        if (this.platform.kind === 'android-proot') {
+          text = await gather(
+            'uname -a; cat /etc/os-release 2>/dev/null | head -4; /system/bin/getprop ro.product.model 2>/dev/null; /system/bin/getprop ro.build.version.release 2>/dev/null'
+          );
+        } else if (this.platform.kind.startsWith('android')) {
           text = await gather('getprop ro.product.model; getprop ro.build.version.release; uname -a');
         } else if (this.platform.kind === 'win32') {
           text = await gather('ver');
@@ -622,7 +629,9 @@ export class Daemon {
       sections: built,
       root_kind: this.platform.root_kind,
       platform: this.platform.kind,
-      tiers: (await this.capabilities()).tiers,
+      tiers: caps.tiers,
+      ...(caps.notes?.length ? { notes: caps.notes } : {}),
+      ...(this.platform.dshGo ? { host: 'dsh-go' } : {}),
       ...(totalTruncated ? { total_truncated: true, output_id: outputId } : {}),
       note: 'sections 每节截断 32KB，总和受 256KB 限制'
     };
@@ -630,7 +639,7 @@ export class Daemon {
 
   async _fs(params, ctx = {}) {
     const { kind, path: p, pattern, shell } = params;
-    const tier = shell || 'shell';
+    const tier = shell || (this.platform.proot && this.platform.bash ? 'linux' : 'shell');
     if (!['ls', 'stat', 'read', 'grep', 'find'].includes(kind)) {
       throw new LinkError('E_INTERNAL', `unknown fs kind ${kind}`);
     }

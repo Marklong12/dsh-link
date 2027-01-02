@@ -8,6 +8,7 @@
  */
 import { createPlugin } from '../src/plugin.js';
 import { LinkPanel } from './api.js';
+import { installDshGo } from './go.js';
 import { ROUTE_PREFIX, createRouteHandler } from './route.js';
 
 export const name = 'dsh-link';
@@ -89,6 +90,8 @@ export function apply(ctx, config = {}) {
   });
   installRoute(ctx, panel, logger);
   registerTools(ctx, panel, logger);
+  // DSH Go 手机端宿主：原生面板 + 状态条（没有 dsh-go-bridge 的主机回调不会执行）
+  installDshGo(ctx, panel, { log: logger });
   if (typeof ctx?.effect === 'function') {
     ctx.effect(() => () => panel.dispose(), 'dsh-link daemon');
   }

@@ -32,3 +32,13 @@ export async function qrPng(text, file, opts = {}) {
 export async function qrSvg(text, opts = {}) {
   return QRCode.toString(String(text), { type: 'svg', errorCorrectionLevel: 'M', margin: 2, ...opts });
 }
+
+/** 内联 PNG data URL：给 DSH Go 原生面板的 image 组件用（≤ 64 KiB） */
+export async function qrPngDataUrl(text, opts = {}) {
+  return QRCode.toDataURL(String(text), {
+    errorCorrectionLevel: 'M',
+    margin: 1,
+    width: 220,
+    ...opts
+  });
+}

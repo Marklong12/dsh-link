@@ -93,9 +93,12 @@ async function item2_su() {
   // 多种 su 形态：Magisk 用 -c，AOSP toybox su 只接受 `su WHO COMMAND...`
   const res = await probeSu({ timeoutMs: TIMEOUT });
   suHit = res.bin ? { bin: res.bin, mode: res.mode } : null;
+  const fake = res.tried.filter((x) => x.fake);
   add('su', '手机 su 通道', suHit ? 'pass' : 'fail',
-    suHit ? `可用：${suHit.bin}，形态 ${suHit.mode}（${suArgs(suHit.mode, '<cmd>').join(' ')}）`
-          : '所有 su 候选与形态均未返回 uid=0；按方案走 adb 代理兜底',
+    suHit ? `可用：${suHit.bin}，形态 ${suHit.mode}（${suArgs(suHit.mode, '<cmd>').join(' ')}；uid=0 且 /data/data 可读）`
+          : fake.length
+            ? `su 返回 uid=0 但读不到 /data/data（proot 假 root 或未真正提权）；按方案走 adb 代理兜底`
+            : '所有 su 候选与形态均未返回 uid=0 且 /data/data 可读；按方案走 adb 代理兜底',
     { tried: res.tried, hit: suHit });
 }
 
